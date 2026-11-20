@@ -1,0 +1,44 @@
+# Traffic Simulation on Codemagic: builds the app and sends it to TestFlight, without a Mac.
+# Both workflows start by hand only (Codemagic > traffic-simulation > Start new build): uploading
+# files to GitHub never costs build minutes. The free personal account has 500 macOS minutes a
+# month, shared with the other apps. Setup: docs/MISE-EN-ROUTE.md.
+#
+# The four App Store Connect values live in Codemagic, never in the repository: environment
+# variable group "app_store_2" of the traffic-simulation app, each variable marked Secret
+# (Codemagic refused the name "app_store" for Bobine and SynoPlayer).
+#
+# Build numbers: the project's Codemagic build number, which starts at 1 and grows with every
+# build of any workflow.
+workflows:
+  testflight-ios:
+    name: TestFlight (iOS)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      groups:
+        - app_store_2
+    scripts:
+      - name: Check the key, generate the project, resolve the packages
+        script: |
+          bash scripts/codemagic_prepare.sh
+      - name: Unit tests (TrafficEngine)
+        script: |
+          swift test --package-path Packages/TrafficEngine
+      - name: iOS - archive, sign and send to TestFlight
+        script: |
+          bash scripts/testflight.sh "$PROJECT_BUILD_NUMBER"
+
+  # Unit tests only, without archive or upload: a few minutes, to check engine changes before
+  # spending a full TestFlight build.
+  tests:
+    name: Tests (TrafficEngine)
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+    scripts:
+      - name: Unit tests (TrafficEngine)
+        script: |
+          xcodebuild -version
+          swift test --package-path Packages/TrafficEngine

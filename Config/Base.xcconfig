@@ -1,0 +1,15 @@
+// Build settings of the TrafficSimulation target. No secret here: the App Store Connect key and
+// the Team ID live in Codemagic (environment variable group "app_store_2"), see
+// docs/MISE-EN-ROUTE.md.
+
+APP_BUNDLE_ID = com.soulielapro.trafficsimulation
+APP_DISPLAY_NAME = Traffic Sim
+
+// Version shown in TestFlight. The build number is set by Codemagic at archive time
+// (PROJECT_BUILD_NUMBER); 1 is only the local default.
+MARKETING_VERSION = 0.3.0
+CURRENT_PROJECT_VERSION = 1
+
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+SWIFT_VERSION = 6.0
+CODE_SIGN_STYLE = Automatic
