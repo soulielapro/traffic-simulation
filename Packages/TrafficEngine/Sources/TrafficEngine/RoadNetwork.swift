@@ -224,6 +224,18 @@ public struct RoadNetwork: Sendable {
         laneIndex[LaneKey(from: a, to: b)]
     }
 
+    /// Kind of the road on a segment, nil when there is no road.
+    public func kind(of segment: RoadSegment) -> RoadKind? {
+        guard let lane = laneIndex[LaneKey(from: segment.a, to: segment.b)] else { return nil }
+        return lanes[lane.rawValue].kind
+    }
+
+    /// How the player chose to manage the junction at a cell (nil when the cell has no node).
+    public func control(at point: GridPoint) -> JunctionControl? {
+        guard let id = nodeIndex[point] else { return nil }
+        return nodes[id.rawValue].control
+    }
+
     public func hasRoad(_ segment: RoadSegment) -> Bool {
         laneIndex[LaneKey(from: segment.a, to: segment.b)] != nil
     }

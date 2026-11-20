@@ -1,5 +1,6 @@
 import SwiftUI
 import GameCore
+import TrafficEngine
 
 /// The game map: draw roads with a finger, erase them, move and zoom the map.
 struct GameView: View {
@@ -10,9 +11,9 @@ struct GameView: View {
             GeometryReader { proxy in
                 GameCanvas(
                     map: model.map,
-                    waterCells: model.waterCells,
-                    mountainCells: model.mountainCells,
+                    decor: model.decor,
                     roads: model.roads,
+                    roadStyles: model.roadStyles,
                     geometry: model.geometry,
                     draft: model.draft,
                     snapshot: model.snapshot,
@@ -22,7 +23,9 @@ struct GameView: View {
                     destinationStatuses: model.destinationStatuses,
                     overflowPins: GameRules().overflowPins,
                     showCongestion: model.showCongestion,
-                    showGrid: model.tool == .build
+                    showGrid: model.tool == .build,
+                    ambient: model.ambientEffects,
+                    dayLength: GameRules().dayLength
                 )
                 .contentShape(Rectangle())
                 .gesture(
@@ -51,6 +54,9 @@ struct GameView: View {
                 .onTapGesture(count: 2) {
                     model.resetZoom(viewSize: proxy.size)
                 }
+                .onTapGesture(count: 1, coordinateSpace: .local) { location in
+                    model.tapped(at: location, viewSize: proxy.size)
+                }
             }
             .background(GameStyle.background)
             .safeAreaInset(edge: .bottom) {
@@ -75,7 +81,29 @@ struct GameView: View {
         .overlay {
             if model.phase == .over {
                 gameOverCard
+            } else if model.phase == .choosingReward {
+                rewardCard
             }
+        }
+        .confirmationDialog("Carrefour", isPresented: $model.isEquipDialogPresented, titleVisibility: .visible) {
+            if model.equipTargetControl != .roundabout && model.inventory.roundabouts > 0 {
+                Button("Giratoire (\(model.inventory.roundabouts) en stock)") {
+                    model.equip(.roundabout)
+                }
+            }
+            if model.equipTargetControl != .trafficLight && model.inventory.trafficLights > 0 {
+                Button("Feux (\(model.inventory.trafficLights) en stock)") {
+                    model.equip(.trafficLight)
+                }
+            }
+            if model.equipTargetControl != .automatic {
+                Button("Revenir à la priorité (rend l'équipement)") {
+                    model.equip(.automatic)
+                }
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text(equipMessage)
         }
         .sensoryFeedback(.success, trigger: model.buildFeedback)
         .sensoryFeedback(.impact(weight: .light), trigger: model.eraseFeedback)
@@ -95,6 +123,20 @@ struct GameView: View {
                 }
             }
             .pickerStyle(.segmented)
+            if model.tool == .build && model.inventory.motorwayTiles > 0 {
+                Toggle("Autoroute (\(model.inventory.motorwayTiles) tronçons)", isOn: $model.buildsMotorway)
+                    .font(.subheadline)
+            }
+            if model.tool == .equip {
+                Text("Touche un carrefour (trois routes ou plus) pour l'équiper.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if !inventoryText.isEmpty {
+                Text(inventoryText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 14) {
                 Label("\(model.score)", systemImage: "star.fill")
                 Label("\(model.stock)", systemImage: "road.lanes")
@@ -143,6 +185,60 @@ struct GameView: View {
         .padding()
     }
 
+    private var rewardCard: some View {
+        VStack(spacing: 14) {
+            Text("Semaine \(model.week)")
+                .font(.title2.bold())
+            Text("Tu reçois \(GameRules().weeklyStock) tronçons. Choisis aussi une récompense :")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            ForEach(Array(model.offeredRewards.enumerated()), id: \.offset) { index, reward in
+                Button {
+                    model.chooseReward(index)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(reward.title)
+                            .font(.headline)
+                        Text(reward.detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.background, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: 360)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(radius: 12)
+        .padding()
+    }
+
+    /// Equipment owned, apart from the street tiles shown below.
+    private var inventoryText: String {
+        let inventory = model.inventory
+        var parts: [String] = []
+        if inventory.motorwayTiles > 0 { parts.append("autoroute \(inventory.motorwayTiles)") }
+        if inventory.bridges > 0 { parts.append("ponts \(inventory.bridges)") }
+        if inventory.tunnels > 0 { parts.append("tunnels \(inventory.tunnels)") }
+        if inventory.roundabouts > 0 { parts.append("giratoires \(inventory.roundabouts)") }
+        if inventory.trafficLights > 0 { parts.append("feux \(inventory.trafficLights)") }
+        return parts.isEmpty ? "" : "En stock : " + parts.joined(separator: " · ")
+    }
+
+    private var equipMessage: String {
+        switch model.equipTargetControl {
+        case .roundabout: return "Ce carrefour a un giratoire."
+        case .trafficLight: return "Ce carrefour a des feux."
+        default: return "Ce carrefour suit les règles de priorité."
+        }
+    }
+
     private var recordText: String {
         model.isNewBest ? "Nouveau record !" : "Record : \(model.bestScore)"
     }
@@ -160,6 +256,7 @@ struct GameView: View {
                 Text("×4").tag(4.0)
             }
             Toggle("Afficher les bouchons", isOn: $model.showCongestion)
+            Toggle("Ambiance (jour et nuit, nuages)", isOn: $model.ambientEffects)
         } label: {
             Label("Réglages", systemImage: "slider.horizontal.3")
         }

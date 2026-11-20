@@ -250,3 +250,147 @@ struct GameSessionTests {
         #expect(first.map == second.map)
     }
 }
+
+@Suite("Bridges, tunnels and motorways")
+struct CrossingTests {
+    @Test("A bridge crosses the pond in a straight line and uses no road tile")
+    func bridge() {
+        let map = testMap()
+        let network = RoadNetwork()
+        let withBridge = RoadPlanner.plan(cells: straight(2, 4, 8), map: map, network: network, stock: 10, bridges: 1)
+        #expect(withBridge.reason == nil)
+        #expect(withBridge.segments.count == 4)
+        #expect(withBridge.crossings == [Crossing(kind: .bridge, segments: [
+            RoadSegment(GridPoint(5, 2), GridPoint(6, 2)), RoadSegment(GridPoint(6, 2), GridPoint(7, 2)),
+        ])])
+        #expect(withBridge.cost == 2)
+        #expect(withBridge.bridgesUsed == 1)
+
+        let without = RoadPlanner.plan(cells: straight(2, 4, 8), map: map, network: network, stock: 10)
+        #expect(without.reason == .terrain)
+        #expect(without.cost == 1)
+    }
+
+    @Test("A stroke that stops over the water builds nothing of the bridge")
+    func unfinishedBridge() {
+        let plan = RoadPlanner.plan(cells: straight(2, 4, 6), map: testMap(), network: RoadNetwork(), stock: 10, bridges: 1)
+        #expect(plan.reason == .unfinishedCrossing)
+        #expect(plan.segments == [RoadSegment(GridPoint(4, 2), GridPoint(5, 2))])
+        #expect(plan.blocked == RoadSegment(GridPoint(5, 2), GridPoint(6, 2)))
+    }
+
+    @Test("Bridges go straight and are at most four cells long")
+    func bridgeLimits() {
+        var terrain = GridMap(width: 12, height: 6)
+        for x in 3...7 { terrain[GridPoint(x, 2)] = .water }
+        let lake = GameMap(terrain: terrain, houses: [], destinations: [])
+        let tooLong = RoadPlanner.plan(cells: straight(2, 2, 8), map: lake, network: RoadNetwork(), stock: 10, bridges: 1)
+        #expect(tooLong.reason == .crossingTooLong)
+        #expect(tooLong.segments.isEmpty)
+
+        let crooked = RoadPlanner.plan(
+            cells: [GridPoint(5, 2), GridPoint(6, 2), GridPoint(6, 3), GridPoint(7, 4)],
+            map: testMap(), network: RoadNetwork(), stock: 10, bridges: 1
+        )
+        #expect(crooked.reason == .crookedCrossing)
+        #expect(crooked.segments.isEmpty)
+    }
+
+    @Test("A tunnel goes through the mountain")
+    func tunnel() {
+        let plan = RoadPlanner.plan(cells: straight(4, 7, 9), map: testMap(), network: RoadNetwork(), stock: 10, tunnels: 1)
+        #expect(plan.reason == nil)
+        #expect(plan.tunnelsUsed == 1)
+        #expect(plan.cost == 0)
+        let without = RoadPlanner.plan(cells: straight(4, 7, 9), map: testMap(), network: RoadNetwork(), stock: 10, bridges: 3)
+        #expect(without.reason == .terrain)
+    }
+
+    @Test("Building a bridge uses it; erasing any part of it removes it all and gives it back")
+    func buildAndEraseBridge() {
+        let rules = GameRules(startingStock: 20, startingInventory: Inventory(bridges: 1), spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 1)
+        let plan = session.plan(cells: straight(2, 4, 8))
+        #expect(session.build(plan) == 4)
+        #expect(session.inventory.bridges == 0)
+        #expect(session.stock == 18)
+        #expect(session.crossings.count == 1)
+        #expect(session.erase(RoadSegment(GridPoint(6, 2), GridPoint(7, 2))))
+        #expect(session.simulation.network.roadSegments.count == 2)
+        #expect(session.inventory.bridges == 1)
+        #expect(session.stock == 18)
+        #expect(session.crossings.isEmpty)
+    }
+
+    @Test("A motorway stroke uses motorway tiles and builds fast roads")
+    func motorway() {
+        let rules = GameRules(startingStock: 20, startingInventory: Inventory(motorwayTiles: 3), spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 1)
+        let plan = session.plan(cells: straight(4, 1, 3), kind: .motorway)
+        #expect(plan.cost == 2)
+        #expect(session.build(plan) == 2)
+        #expect(session.inventory.motorwayTiles == 1)
+        #expect(session.stock == 20)
+        let segment = RoadSegment(GridPoint(1, 4), GridPoint(2, 4))
+        #expect(session.simulation.network.kind(of: segment) == .motorway)
+        #expect(session.erase(segment))
+        #expect(session.inventory.motorwayTiles == 2)
+        #expect(session.stock == 20)
+    }
+}
+
+@Suite("Equipment and rewards")
+struct EquipmentTests {
+    @Test("A roundabout is placed on a junction from the inventory, and given back when removed")
+    func roundabout() {
+        let rules = GameRules(startingStock: 20, startingInventory: Inventory(roundabouts: 1), spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 1)
+        session.build(session.plan(cells: straight(4, 2, 6)))
+        session.build(session.plan(cells: [GridPoint(4, 3), GridPoint(4, 4), GridPoint(4, 5)]))
+        let junction = GridPoint(4, 4)
+        #expect(session.junctionControl(at: junction) == .automatic)
+        #expect(session.junctionControl(at: GridPoint(2, 4)) == nil)
+
+        #expect(session.equip(.roundabout, at: junction))
+        #expect(session.inventory.roundabouts == 0)
+        #expect(session.junctionControl(at: junction) == .roundabout)
+        let node = session.simulation.network.nodeID(at: junction)
+        #expect(node.map { session.simulation.network.effectiveControl(of: $0) } == .roundabout)
+        #expect(!session.equip(.trafficLight, at: junction))
+
+        #expect(session.equip(.automatic, at: junction))
+        #expect(session.inventory.roundabouts == 1)
+        #expect(session.junctionControl(at: junction) == .automatic)
+    }
+
+    @Test("A new week pauses the game on a choice of two rewards")
+    func weeklyReward() {
+        let rules = GameRules(dayLength: 5, startingStock: 20, startingInventory: Inventory(), spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 1)
+        session.advance(by: 40)
+        #expect(session.phase == .choosingReward)
+        #expect(session.offeredRewards.count == 2)
+        #expect(session.offeredRewards[0] != session.offeredRewards[1])
+        #expect(session.stock >= 20 + rules.weeklyStock)
+
+        let frozen = session.time
+        session.advance(by: 5)
+        #expect(session.time == frozen)
+
+        let reward = session.offeredRewards[0]
+        let stockBefore = session.stock
+        session.chooseReward(0)
+        #expect(session.phase == .playing)
+        #expect(session.offeredRewards.isEmpty)
+        switch reward {
+        case .roadTiles(let count): #expect(session.stock == stockBefore + count)
+        case .roundabouts(let count): #expect(session.inventory.roundabouts == count)
+        case .trafficLights(let count): #expect(session.inventory.trafficLights == count)
+        case .bridges(let count): #expect(session.inventory.bridges == count)
+        case .tunnels(let count): #expect(session.inventory.tunnels == count)
+        case .motorway(let count): #expect(session.inventory.motorwayTiles == count)
+        }
+        session.advance(by: 5)
+        #expect(session.time > frozen)
+    }
+}

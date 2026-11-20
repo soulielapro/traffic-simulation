@@ -8,6 +8,7 @@ import TrafficEngine
 enum MapTool: String, CaseIterable, Identifiable {
     case build
     case erase
+    case equip
     case move
 
     var id: String { rawValue }
@@ -16,7 +17,40 @@ enum MapTool: String, CaseIterable, Identifiable {
         switch self {
         case .build: return "Construire"
         case .erase: return "Effacer"
+        case .equip: return "Équiper"
         case .move: return "Déplacer"
+        }
+    }
+}
+
+/// How a road segment is drawn.
+enum RoadStyle: Sendable {
+    case street
+    case motorway
+    case bridge
+    case tunnel
+}
+
+extension Reward {
+    var title: String {
+        switch self {
+        case .roadTiles(let count): return "\(count) tronçons"
+        case .roundabouts(let count): return count > 1 ? "\(count) giratoires" : "1 giratoire"
+        case .trafficLights(let count): return count > 1 ? "\(count) feux" : "1 feu"
+        case .bridges(let count): return count > 1 ? "\(count) ponts" : "1 pont"
+        case .tunnels(let count): return count > 1 ? "\(count) tunnels" : "1 tunnel"
+        case .motorway(let count): return "\(count) tronçons d'autoroute"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .roadTiles: return "Des routes en plus pour agrandir le réseau."
+        case .roundabouts: return "À poser sur un carrefour : passage fluide, peu d'arrêts."
+        case .trafficLights: return "À poser sur un carrefour : alternance par phases, utile quand le trafic est dense."
+        case .bridges: return "Pour franchir l'eau en ligne droite, jusqu'à 4 cases."
+        case .tunnels: return "Pour traverser une montagne en ligne droite."
+        case .motorway: return "Routes à 90 km/h, pour relier vite les quartiers éloignés."
         }
     }
 }
@@ -31,13 +65,24 @@ final class GameModel {
     /// Simulated seconds per real second.
     var speed: Double = 1
     var showCongestion = true
+    /// Day and night, cloud shadows.
+    var ambientEffects = true
+    /// Build tool: strokes make motorway instead of streets.
+    var buildsMotorway = false
+    /// Junction chosen with the Equip tool, waiting for the player's choice.
+    var isEquipDialogPresented = false
 
     private(set) var map: GameMap
     private(set) var seed: UInt64
-    private(set) var waterCells: [GridPoint] = []
-    private(set) var mountainCells: [GridPoint] = []
+    private(set) var decor = MapDecor.empty
     private(set) var snapshot: SimulationSnapshot?
     private(set) var roads: [RoadSegment] = []
+    /// Drawing style of each road, in the order of `roads`.
+    private(set) var roadStyles: [RoadStyle] = []
+    private(set) var inventory = Inventory()
+    private(set) var offeredRewards: [Reward] = []
+    private(set) var equipTarget: GridPoint?
+    private(set) var equipTargetControl: JunctionControl?
     private(set) var geometry = NetworkGeometry.empty
     private(set) var draft = RoadPlan.empty
     private(set) var stock = 0
@@ -102,8 +147,7 @@ final class GameModel {
 
     private func startSession() {
         map = session.map
-        waterCells = map.cells(of: .water)
-        mountainCells = map.cells(of: .mountain)
+        decor = MapDecor.make(map: map, seed: seed)
         accumulator = 0
         draft = .empty
         draftCells = []
@@ -116,6 +160,7 @@ final class GameModel {
     private func refreshGameState() {
         if session.map.houses.count != map.houses.count || session.map.destinations.count != map.destinations.count {
             map = session.map
+            updateScenery()
             var colors: [Int: Int] = [:]
             for node in session.destinationNodes {
                 if let color = session.color(ofDestinationNode: node.rawValue) {
@@ -134,6 +179,9 @@ final class GameModel {
         houseStatuses = session.houseStatuses
         destinationStatuses = session.destinationStatuses
         stock = session.stock
+        inventory = session.inventory
+        offeredRewards = session.offeredRewards
+        if inventory.motorwayTiles == 0 { buildsMotorway = false }
         score = session.score
         day = session.day
         week = session.week
@@ -157,9 +205,32 @@ final class GameModel {
     }
 
     private func networkChanged() {
-        roads = session.simulation.network.roadSegments
-        geometry = NetworkGeometry(network: session.simulation.network)
+        let network = session.simulation.network
+        roads = network.roadSegments
+        var bridges = Set<RoadSegment>()
+        var tunnels = Set<RoadSegment>()
+        for crossing in session.crossings {
+            for segment in crossing.segments {
+                if crossing.kind == .bridge { bridges.insert(segment) } else { tunnels.insert(segment) }
+            }
+        }
+        roadStyles = roads.map { (segment: RoadSegment) -> RoadStyle in
+            if bridges.contains(segment) { return RoadStyle.bridge }
+            if tunnels.contains(segment) { return RoadStyle.tunnel }
+            return network.kind(of: segment) == .motorway ? RoadStyle.motorway : RoadStyle.street
+        }
+        geometry = NetworkGeometry(network: network)
         stock = session.stock
+        inventory = session.inventory
+        updateScenery()
+    }
+
+    /// Hides the trees under the roads and the buildings.
+    private func updateScenery() {
+        var buildings = Set<GridPoint>()
+        for house in map.houses { buildings.insert(house.point) }
+        for destination in map.destinations { buildings.insert(destination.point) }
+        decor.updateTrees(roads: roads, buildings: buildings)
     }
 
     // MARK: - Animation loop
@@ -199,6 +270,8 @@ final class GameModel {
         // Once the game is over, the map can still be looked at but not changed.
         guard phase == .playing || tool == .move else { return }
         switch tool {
+        case .equip:
+            return
         case .build:
             if draftCells.isEmpty {
                 draftCells = [cell(at: start, viewSize: viewSize)]
@@ -206,7 +279,7 @@ final class GameModel {
             let current = cell(at: location, viewSize: viewSize)
             guard let last = draftCells.last, current != last else { return }
             draftCells.append(contentsOf: CellPath.between(last, current).dropFirst())
-            draft = session.plan(cells: draftCells)
+            draft = session.plan(cells: draftCells, kind: buildsMotorway ? .motorway : .street)
         case .erase:
             let world = camera.toWorld(Double(location.x), Double(location.y), viewWidth: Double(viewSize.width), viewHeight: Double(viewSize.height))
             let radius = RoadNetwork.cellSize * 0.35
@@ -225,7 +298,7 @@ final class GameModel {
 
     func dragEnded() {
         isDragging = false
-        if tool == .build && !strokeCancelled && draft.cost > 0 {
+        if tool == .build && !strokeCancelled && !draft.segments.isEmpty {
             let built = session.build(draft)
             if built > 0 {
                 buildFeedback += 1
@@ -239,6 +312,37 @@ final class GameModel {
         draftCells = []
         lastPanTranslation = .zero
         if !isPinching { strokeCancelled = false }
+    }
+
+    /// A tap on the map: with the Equip tool, opens the choice for the junction under the finger.
+    func tapped(at location: CGPoint, viewSize: CGSize) {
+        guard tool == .equip, phase == .playing else { return }
+        let point = cell(at: location, viewSize: viewSize)
+        guard let control = session.junctionControl(at: point) else {
+            blockedFeedback += 1
+            return
+        }
+        equipTarget = point
+        equipTargetControl = control
+        isEquipDialogPresented = true
+    }
+
+    /// Applies the choice made for the junction selected with the Equip tool.
+    func equip(_ control: JunctionControl) {
+        guard let point = equipTarget else { return }
+        if session.equip(control, at: point) {
+            buildFeedback += 1
+        }
+        equipTarget = nil
+        equipTargetControl = nil
+        refreshGameState()
+        snapshot = session.simulation.snapshot()
+    }
+
+    func chooseReward(_ index: Int) {
+        session.chooseReward(index)
+        refreshGameState()
+        networkChanged()
     }
 
     func pinchChanged(_ magnification: Double, viewSize: CGSize) {
@@ -278,16 +382,22 @@ final class GameModel {
     var isOverflowing: Bool { destinationStatuses.contains { $0.overflowProgress != nil } }
 
     var draftText: String? {
-        guard tool == .build, draft.cost > 0 || draft.reason != nil else { return nil }
+        guard tool == .build, !draft.segments.isEmpty || draft.reason != nil else { return nil }
         var text = "\(draft.cost) tronçon\(draft.cost > 1 ? "s" : "")"
+        if draft.kind == .motorway { text += " d'autoroute" }
         switch draft.reason {
-        case .terrain: text += " · bloqué par l'eau ou la montagne"
+        case .terrain: text += " · il faut un pont ou un tunnel"
         case .building: text += " · un bâtiment n'a qu'un accès"
         case .crossing: text += " · croisement de diagonales impossible"
         case .noStock: text += " · plus de tronçons"
         case .outsideMap: text += " · hors de la carte"
+        case .crookedCrossing: text += " · un pont ou un tunnel va tout droit"
+        case .crossingTooLong: text += " · pont ou tunnel trop long (4 cases au plus)"
+        case .unfinishedCrossing: text += " · termine le pont ou le tunnel sur la terre"
         case nil: break
         }
+        if draft.bridgesUsed > 0 { text += " · \(draft.bridgesUsed) pont\(draft.bridgesUsed > 1 ? "s" : "")" }
+        if draft.tunnelsUsed > 0 { text += " · \(draft.tunnelsUsed) tunnel\(draft.tunnelsUsed > 1 ? "s" : "")" }
         return text
     }
 }

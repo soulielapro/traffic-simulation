@@ -20,7 +20,7 @@ Traffic Simulation est un jeu personnel pour iPhone et iPad, inspiré de Mini Mo
 1. **Moteur de trafic testé et banc d'essai** (0.1.0, livré) : grille, graphe routier, modèle de conduite IDM, carrefours, itinéraires adaptatifs, tests de réalisme ; appli de démonstration avec trois expériences.
 2. **Carte du jeu et tracé des routes** (0.2.0, livré) : carte générée (lac, montagnes), tracé au doigt avec stock de tronçons, gomme, zoom et déplacement, réseau modifiable pendant la simulation, quelques maisons et destinations fixes.
 3. **La partie** (0.3.0, livré) : maisons et destinations qui apparaissent au fil des jours, demandes (pins) servies par des allers-retours, compte à rebours et défaite, score et record.
-4. Progression par semaines et récompenses (ponts, giratoires, feux, autoroutes), sons, réglages, sauvegarde.
+4. **Progression** : 4a (0.4.0, livré) récompense hebdomadaire au choix, ponts, tunnels, autoroutes, pose de giratoires et de feux ; 4b (0.5.0, à faire) sons, réglages, sauvegarde de la partie en cours.
 5. Ajouts : défi quotidien à graine fixe, bac à sable, éditeur de cartes, météo et travaux, statistiques, mode daltonien, retour haptique.
 
 ## Architecture
@@ -32,6 +32,7 @@ traffic-simulation/
 │   ├── GameModel.swift           # partie en cours : boucle, gestes, outils, caméra
 │   ├── BenchModel.swift          # banc d'essai : boucle, choix de l'expérience
 │   ├── NetworkGeometry.swift     # segments des voies en mètres, pour le dessin
+│   ├── MapDecor.swift            # décor de la carte (prairie, champs, lacs, montagnes, forêts, nuages)
 │   ├── Views/                    # GameView, GameCanvas, BenchView, ControlsPanel, TrafficCanvas
 │   └── Resources/Assets.xcassets # icône provisoire 1024 px, couleur d'accent
 ├── Packages/TrafficEngine/       # moteur sans interface, testé par `swift test`
@@ -50,7 +51,7 @@ traffic-simulation/
 │   │   ├── RoadPlanner.swift     # cases sous le doigt, plan de construction, gomme
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
 │   │   └── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score
-│   └── Tests/                    # 55 tests Swift Testing en 12 suites (moteur et jeu)
+│   └── Tests/                    # 63 tests Swift Testing en 14 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -89,9 +90,27 @@ Réglages dans `GameRules` (valeurs par défaut ci-dessous).
 - **Départ** : carte sans bâtiment, puis une destination bleue et deux maisons bleues. Une nouvelle couleur (destination et deux maisons) arrive au début des jours 2, 4 et 7 (4 couleurs au maximum). Une maison supplémentaire apparaît environ toutes les 45 s, pour la couleur qui en a le moins, de préférence à 3 à 8 cases de sa destination, jamais sur une route ni dans l'eau.
 - **Demandes** : chaque destination reçoit des demandes (pins) au rythme de 0,6 par minute et par maison de sa couleur, +12 % par jour, la première 20 s après son apparition. Pour chaque demande, une voiture part de la maison la plus proche de la même couleur qui a encore une voiture chez elle (2 par maison) et une route jusqu'à la destination. Arrivée, elle marque 1 point, reste garée 4 s, puis rentre.
 - **Défaite** : dès 8 demandes non servies (en attente ou voiture en route), le compte à rebours de la destination démarre (anneau rouge). S'il atteint 60 s, la partie est perdue. Il repart de zéro si la destination redescend sous 8.
-- **Stock** : 30 tronçons au départ, +10 chaque nouveau jour (en attendant les récompenses hebdomadaires).
+- **Stock** : 30 tronçons au départ, +5 chaque nouveau jour, +20 au début de chaque semaine.
 - **Record** : meilleur score gardé dans `UserDefaults` (clé `bestScore`), d'où la déclaration UserDefaults (raison CA92.1) dans le privacy manifest.
 - Le menu Trafic de la 0.2.0 a disparu : le trafic vient maintenant des demandes.
+
+## Progression (phase 4a)
+
+- **Inventaire** (`Inventory`) : giratoires, feux, ponts, tunnels, tronçons d'autoroute. Au départ : 1 giratoire et 1 pont (`GameRules.startingInventory`).
+- **Récompense de la semaine** : au début de chaque semaine (jour 8, 15…), la partie se met en pause, donne 20 tronçons et propose 2 récompenses différentes tirées parmi : 1 giratoire, 2 feux, 2 ponts, 1 tunnel, 8 tronçons d'autoroute, 15 tronçons. La partie reprend après le choix.
+- **Ponts et tunnels** : un tracé qui entre dans l'eau (ou une montagne) depuis la terre devient un pont (ou un tunnel) s'il en reste un en stock. Il doit aller tout droit, sur un seul type d'obstacle, 4 cases au plus, et ressortir sur la terre ; sinon il n'est pas construit. Il ne coûte aucun tronçon. Effacer un morceau efface tout l'ouvrage et le rend à l'inventaire. Le réseau du moteur ne vérifie plus le terrain dans une partie : c'est le planificateur qui le fait.
+- **Autoroutes** : interrupteur « Autoroute » dans l'outil Construire quand il reste des tronçons d'autoroute ; les tronçons tracés sont à 90 km/h et utilisent ces tronçons-là. Effacer en rend un.
+- **Équiper** : nouvel outil ; toucher un carrefour (3 routes ou plus) propose giratoire ou feux (selon le stock) ou le retour à la priorité, qui rend l'équipement. Un équipement reste sur la case si le carrefour perd des routes (il redevient actif s'il en regagne), sans être rendu.
+- **Dessin** : autoroutes plus larges à bord orange, ponts à tablier brun, tunnels sombres en pointillés, giratoires avec îlot vert, feux en points verts et rouges.
+- Gestes : double tap pour la vue entière, simple tap pour l'outil Équiper (le simple tap attend un court instant de vérifier qu'il n'y a pas de double tap).
+
+## Rendu de la carte (0.4.1)
+
+- **Principe** : le décor (`MapDecor`) est purement visuel, sans effet sur le jeu. Il est construit une fois par carte à partir de la graine, en mètres, sous forme de `Path`, puis dessiné à chaque image à travers la transformation de la caméra (`Path.applying`), ce qui reste léger. Les arbres sous les routes et les bâtiments sont retirés à chaque changement du réseau ou des bâtiments.
+- **Décor** : prairie en dégradé avec taches d'herbe et petites touffes ; jusqu'à 4 champs (blé, culture verte, terre labourée) avec sillons et haie ; lacs faits de disques qui se chevauchent (rives arrondies), plage, eau en dégradé, deux courbes de profondeur calculées d'après la distance au rivage, écume et reflets scintillants ; montagnes à plusieurs sommets, face éclairée, face ombrée, neige ; forêts en massifs et arbres isolés (trois verts, ombre, reflet) ; ombres de nuages qui dérivent.
+- **Objets** : routes avec ombre, trottoir, asphalte et marquage central (dès que les cases font plus de 22 points) ; autoroutes à bord jaune ; ponts à garde-corps ; tunnels avec portails ; giratoires avec îlot planté ; maisons avec jardin, haie, toit à deux pans et cheminée ; destinations avec parking marqué et toit coloré ; pins en forme de repère ; voitures avec ombre et pare-brise.
+- **Mise en scène** : carte posée sur un fond sombre avec ombre portée (effet maquette), vignettage. Cycle jour/nuit sur chaque journée de jeu (crépuscule de 72 à 82 % de la journée, nuit jusqu'à 94 %, aube ensuite) avec assombrissement par multiplication, phares et halos des bâtiments par addition de lumière. Menu : « Ambiance (jour et nuit, nuages) » pour couper ces effets.
+- Un aperçu approximatif a été rendu avec Python (PIL) pour régler les couleurs avant livraison ; le rendu réel est celui de SwiftUI.
 
 ## État des versions
 
@@ -119,6 +138,18 @@ Livré, **rien encore vérifié sur Codemagic ni sur appareil** (0.1.0 et 0.2.0 
 - `GameCore` : `GameRules`, génération du seul terrain (`generateTerrain`), recherche d'emplacements pour les nouveaux bâtiments, `GameSession` réécrite (bâtiments progressifs, demandes, voitures par maison, allers-retours, compte à rebours, défaite, jours, bonus de stock). Tests de session réécrits (6).
 - Appli : pins autour des destinations, anneau rouge du compte à rebours, points d'attente sur les maisons, score, stock, voitures et demandes en bas, semaine et jour en titre, carte de fin de partie avec record, nouvelle partie sur une carte aléatoire.
 
+### 0.4.0 (20 novembre 2026) : progression
+
+Les versions 0.1.0 à 0.3.0 ont été compilées et installées avec succès (groupe Codemagic `app_store_3`). La 0.4.0 n'est pas encore vérifiée.
+
+- Moteur : `RoadNetwork.kind(of:)`, `RoadNetwork.control(at:)`.
+- `GameCore` : planificateur avec ponts, tunnels et type de route (`Crossing`, nouvelles raisons de blocage), `Inventory`, `Reward`, phase `.choosingReward`, construction et effacement des ouvrages, autoroutes, `equip`, `junctionControl`. 8 tests ajoutés.
+- Appli : outil Équiper et sa fenêtre de choix, interrupteur Autoroute, ligne d'inventaire, carte de récompense, nouveaux dessins de routes et d'équipements.
+
+### 0.4.1 (20 novembre 2026) : version esthétique
+
+Aucune règle ni aucun moteur modifié. Nouveau fichier `App/MapDecor.swift`, `App/Views/GameCanvas.swift` réécrit, `GameModel` et `GameView` ajustés (décor, interrupteur Ambiance). Non vérifiée sur Codemagic au moment de la livraison.
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
@@ -129,4 +160,4 @@ Livré, **rien encore vérifié sur Codemagic ni sur appareil** (0.1.0 et 0.2.0 
 
 ## Prochaine étape
 
-Phase 4 : progression et finitions. Récompense de fin de semaine au choix (tronçons, pont, giratoire, feux, autoroute), pose des giratoires et feux (déjà gérés par le moteur via `setControl`), ponts et tunnels sur l'eau et la montagne, sons, réglages, sauvegarde de la partie en cours. Équilibrage des règles après les premiers essais sur appareil.
+Phase 4b (0.5.0) : sons (construction, effacement, livraison, alerte de débordement), réglages (vitesse, sons, haptique, affichage des bouchons, difficulté), sauvegarde et reprise de la partie en cours. Équilibrage des règles d'après les essais sur appareil.

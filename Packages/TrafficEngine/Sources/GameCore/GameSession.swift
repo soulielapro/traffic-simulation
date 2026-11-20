@@ -1,13 +1,49 @@
 import Foundation
 import TrafficEngine
 
+/// Equipment the player owns and has not used yet.
+public struct Inventory: Sendable, Equatable {
+    public var roundabouts: Int
+    public var trafficLights: Int
+    public var bridges: Int
+    public var tunnels: Int
+    /// Motorway tiles: one per motorway segment on land.
+    public var motorwayTiles: Int
+
+    public init(roundabouts: Int = 0, trafficLights: Int = 0, bridges: Int = 0, tunnels: Int = 0, motorwayTiles: Int = 0) {
+        self.roundabouts = roundabouts
+        self.trafficLights = trafficLights
+        self.bridges = bridges
+        self.tunnels = tunnels
+        self.motorwayTiles = motorwayTiles
+    }
+}
+
+/// A reward offered at the start of a new week.
+public enum Reward: Sendable, Equatable, Hashable {
+    case roadTiles(Int)
+    case roundabouts(Int)
+    case trafficLights(Int)
+    case bridges(Int)
+    case tunnels(Int)
+    case motorway(Int)
+
+    /// Every reward that can be offered, in a fixed order.
+    public static let pool: [Reward] = [
+        .roundabouts(1), .trafficLights(2), .bridges(2), .tunnels(1), .motorway(8), .roadTiles(15),
+    ]
+}
+
 /// Settings of a game. The defaults are the normal game; tests change some of them.
 public struct GameRules: Sendable, Equatable {
     /// Simulated seconds in a game day.
     public var dayLength: Double
-    /// Road tiles at the start, and given every new day (until the weekly rewards arrive).
+    /// Road tiles at the start, given every new day, and given at the start of every week.
     public var startingStock: Int
     public var dailyStock: Int
+    public var weeklyStock: Int
+    /// Equipment at the start.
+    public var startingInventory: Inventory
     /// Cars of each house: a house can serve that many demands at once.
     public var carsPerHouse: Int
     /// Demands ("pins") that appear at a destination per minute, per house of its colour, on
@@ -30,7 +66,9 @@ public struct GameRules: Sendable, Equatable {
     public init(
         dayLength: Double = 120,
         startingStock: Int = 30,
-        dailyStock: Int = 10,
+        dailyStock: Int = 5,
+        weeklyStock: Int = 20,
+        startingInventory: Inventory = Inventory(roundabouts: 1, bridges: 1),
         carsPerHouse: Int = 2,
         pinsPerMinutePerHouse: Double = 0.6,
         demandGrowthPerDay: Double = 0.12,
@@ -44,6 +82,8 @@ public struct GameRules: Sendable, Equatable {
         self.dayLength = dayLength
         self.startingStock = startingStock
         self.dailyStock = dailyStock
+        self.weeklyStock = weeklyStock
+        self.startingInventory = startingInventory
         self.carsPerHouse = carsPerHouse
         self.pinsPerMinutePerHouse = pinsPerMinutePerHouse
         self.demandGrowthPerDay = demandGrowthPerDay
@@ -76,6 +116,8 @@ public struct HouseStatus: Sendable, Equatable {
 
 public enum GamePhase: Sendable, Equatable {
     case playing
+    /// A new week has started: the game waits for the player to pick a reward.
+    case choosingReward
     /// The game is lost: a destination overflowed for too long.
     case over
 }
@@ -92,6 +134,11 @@ public final class GameSession {
     public let simulation: Simulation
     public private(set) var map: GameMap
     public private(set) var stock: Int
+    public private(set) var inventory: Inventory
+    /// The two rewards offered while `phase` is `.choosingReward`.
+    public private(set) var offeredRewards: [Reward] = []
+    /// Bridges and tunnels built, to draw them and to erase each one as a whole.
+    public private(set) var crossings: [Crossing] = []
     public private(set) var score = 0
     public private(set) var phase = GamePhase.playing
     /// Segments built since the start (used to trigger feedback on screen).
@@ -103,6 +150,7 @@ public final class GameSession {
     private var returns: [(time: Double, from: NodeID, to: NodeID)] = []
     private var colorByNode: [Int: BuildingColor] = [:]
     private var lastDay = 1
+    private var rewardedWeek = 1
     private var nextHouseTime: Double
     private var startedColors = 0
 
@@ -130,11 +178,14 @@ public final class GameSession {
         self.rules = rules
         self.map = GameMap(terrain: map.terrain, houses: [], destinations: [])
         self.stock = rules.startingStock
+        self.inventory = rules.startingInventory
         self.random = SeededGenerator(seed: seed ^ 0x5EED_0F_6A3E)
         self.nextHouseTime = rules.houseInterval
 
+        // The network does not check the terrain itself: bridges and tunnels are allowed by the
+        // road planner, which knows the inventory.
         let config = SimulationConfig(accelerationNoise: 0.2)
-        simulation = Simulation(network: RoadNetwork(map: map.terrain), config: config, seed: seed)
+        simulation = Simulation(network: RoadNetwork(), config: config, seed: seed)
 
         for destination in map.destinations {
             addDestination(destination)
@@ -174,40 +225,148 @@ public final class GameSession {
 
     // MARK: - Building roads
 
-    /// What a stroke along these cells would build.
-    public func plan(cells: [GridPoint]) -> RoadPlan {
-        RoadPlanner.plan(cells: cells, map: map, network: simulation.network, stock: stock)
+    /// What a stroke along these cells would build, as a street or a motorway.
+    public func plan(cells: [GridPoint], kind: RoadKind = .street) -> RoadPlan {
+        RoadPlanner.plan(
+            cells: cells,
+            map: map,
+            network: simulation.network,
+            stock: kind == .motorway ? inventory.motorwayTiles : stock,
+            kind: kind,
+            bridges: inventory.bridges,
+            tunnels: inventory.tunnels
+        )
     }
 
     /// Builds the segments of a plan; returns how many were built.
     @discardableResult
     public func build(_ plan: RoadPlan) -> Int {
         guard phase == .playing else { return 0 }
+        var crossingOf: [RoadSegment: Int] = [:]
+        for (index, crossing) in plan.crossings.enumerated() {
+            for segment in crossing.segments {
+                crossingOf[segment] = index
+            }
+        }
         var count = 0
-        for segment in plan.segments where stock > 0 {
+        var builtCrossings = Set<Int>()
+        for segment in plan.segments {
+            let crossingIndex = crossingOf[segment]
+            if let crossingIndex, !builtCrossings.contains(crossingIndex) {
+                // A bridge or tunnel is paid once, before its first segment.
+                let kind = plan.crossings[crossingIndex].kind
+                if kind == .bridge {
+                    guard inventory.bridges > 0 else { break }
+                    inventory.bridges -= 1
+                } else {
+                    guard inventory.tunnels > 0 else { break }
+                    inventory.tunnels -= 1
+                }
+                builtCrossings.insert(crossingIndex)
+                crossings.append(plan.crossings[crossingIndex])
+            } else if crossingIndex == nil {
+                if plan.kind == .motorway {
+                    guard inventory.motorwayTiles > 0 else { break }
+                } else {
+                    guard stock > 0 else { break }
+                }
+            }
             do {
-                try simulation.addRoad(from: segment.a, to: segment.b)
-                stock -= 1
-                count += 1
+                try simulation.addRoad(from: segment.a, to: segment.b, kind: plan.kind)
             } catch {
                 break
             }
+            if crossingIndex == nil {
+                if plan.kind == .motorway { inventory.motorwayTiles -= 1 } else { stock -= 1 }
+            }
+            count += 1
         }
         builtSegments += count
         return count
     }
 
-    /// Erases a road segment and gives its tile back.
+    /// Erases a road segment and gives its tile back. Erasing part of a bridge or a tunnel
+    /// erases all of it and gives the bridge or tunnel back.
     @discardableResult
     public func erase(_ segment: RoadSegment) -> Bool {
-        guard phase == .playing else { return false }
+        guard phase == .playing, let kind = simulation.network.kind(of: segment) else { return false }
+        if let index = crossings.firstIndex(where: { $0.segments.contains(segment) }) {
+            let crossing = crossings.remove(at: index)
+            for part in crossing.segments {
+                try? simulation.removeRoad(from: part.a, to: part.b)
+            }
+            if crossing.kind == .bridge { inventory.bridges += 1 } else { inventory.tunnels += 1 }
+            return true
+        }
         do {
             try simulation.removeRoad(from: segment.a, to: segment.b)
-            stock += 1
-            return true
         } catch {
             return false
         }
+        if kind == .motorway { inventory.motorwayTiles += 1 } else { stock += 1 }
+        return true
+    }
+
+    // MARK: - Junction equipment
+
+    /// The control of the junction at a cell; nil when the cell is not a junction (fewer than
+    /// three roads).
+    public func junctionControl(at point: GridPoint) -> JunctionControl? {
+        guard simulation.network.degree(at: point) >= 3 else { return nil }
+        return simulation.network.control(at: point) ?? .automatic
+    }
+
+    /// Puts a roundabout or traffic lights on a junction (taken from the inventory), or back to
+    /// priority rules (`.automatic`, which gives the equipment back). Returns false when not
+    /// possible.
+    @discardableResult
+    public func equip(_ control: JunctionControl, at point: GridPoint) -> Bool {
+        guard phase == .playing, let current = junctionControl(at: point), current != control else { return false }
+        switch control {
+        case .roundabout:
+            guard inventory.roundabouts > 0 else { return false }
+            inventory.roundabouts -= 1
+        case .trafficLight:
+            guard inventory.trafficLights > 0 else { return false }
+            inventory.trafficLights -= 1
+        case .automatic:
+            break
+        }
+        switch current {
+        case .roundabout: inventory.roundabouts += 1
+        case .trafficLight: inventory.trafficLights += 1
+        case .automatic: break
+        }
+        simulation.setControl(control, at: point)
+        return true
+    }
+
+    // MARK: - Weekly rewards
+
+    /// Takes one of the offered rewards and resumes the game.
+    public func chooseReward(_ index: Int) {
+        guard phase == .choosingReward, offeredRewards.indices.contains(index) else { return }
+        switch offeredRewards[index] {
+        case .roadTiles(let count): stock += count
+        case .roundabouts(let count): inventory.roundabouts += count
+        case .trafficLights(let count): inventory.trafficLights += count
+        case .bridges(let count): inventory.bridges += count
+        case .tunnels(let count): inventory.tunnels += count
+        case .motorway(let count): inventory.motorwayTiles += count
+        }
+        offeredRewards = []
+        phase = .playing
+    }
+
+    private func offerRewards() {
+        var pool = Reward.pool
+        var offer: [Reward] = []
+        while offer.count < 2 && !pool.isEmpty {
+            offer.append(pool.remove(at: random.index(below: pool.count)))
+        }
+        offeredRewards = offer
+        stock += rules.weeklyStock
+        phase = .choosingReward
     }
 
     // MARK: - Reading the state
@@ -251,6 +410,10 @@ public final class GameSession {
         createPins()
         dispatchCars()
         checkOverflow()
+        if phase == .playing && week > rewardedWeek {
+            rewardedWeek = week
+            offerRewards()
+        }
     }
 
     private func handleArrivals() {
