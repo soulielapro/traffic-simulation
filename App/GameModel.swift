@@ -23,6 +23,55 @@ enum MapTool: String, CaseIterable, Identifiable {
     }
 }
 
+/// Difficulty chosen in the settings, applied when a new game starts.
+enum Difficulty: String, CaseIterable, Identifiable {
+    case relaxed
+    case normal
+    case hard
+
+    static let storageKey = "difficulty"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .relaxed: return "Détendu"
+        case .normal: return "Normal"
+        case .hard: return "Difficile"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .relaxed: return "Moins de demandes, 90 s avant la défaite."
+        case .normal: return "Le jeu tel qu'il est réglé."
+        case .hard: return "Plus de demandes, 45 s avant la défaite, moins de tronçons."
+        }
+    }
+
+    var rules: GameRules {
+        var rules = GameRules()
+        switch self {
+        case .relaxed:
+            rules.pinsPerMinutePerHouse = 0.45
+            rules.overflowDelay = 90
+            rules.startingStock = 45
+        case .normal:
+            break
+        case .hard:
+            rules.pinsPerMinutePerHouse = 0.8
+            rules.overflowDelay = 45
+            rules.startingStock = 30
+            rules.dailyStock = 5
+        }
+        return rules
+    }
+
+    static var current: Difficulty {
+        Difficulty(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .normal
+    }
+}
+
 /// How a road segment is drawn.
 enum RoadStyle: Sendable {
     case street
@@ -64,9 +113,6 @@ final class GameModel {
     var isRunning = true
     /// Simulated seconds per real second.
     var speed: Double = 1
-    var showCongestion = true
-    /// Day and night, cloud shadows.
-    var ambientEffects = true
     /// Build tool: strokes make motorway instead of streets.
     var buildsMotorway = false
     /// Junction chosen with the Equip tool, waiting for the player's choice.
@@ -103,6 +149,8 @@ final class GameModel {
     private(set) var buildFeedback = 0
     private(set) var eraseFeedback = 0
     private(set) var blockedFeedback = 0
+    /// Progress (0 to 1) while a saved game is being replayed; nil otherwise.
+    private(set) var resumeProgress: Double?
 
     @ObservationIgnored private var session: GameSession
     @ObservationIgnored private var accumulator = 0.0
@@ -113,12 +161,20 @@ final class GameModel {
     @ObservationIgnored private var isPinching = false
     /// Set when a pinch starts during a stroke: the stroke is dropped, nothing is built.
     @ObservationIgnored private var strokeCancelled = false
+    /// A saved game waiting to be replayed by the animation loop.
+    @ObservationIgnored private var pendingResume: GameRecord?
+    /// Sounds stay silent while a saved game is replayed.
+    @ObservationIgnored private var soundsArmed = false
+    @ObservationIgnored private var lastSavedStep = 0
 
     private static let bestScoreKey = "bestScore"
 
-    init(seed: UInt64 = UInt64.random(in: 1...999_999)) {
+    init() {
+        let record = Self.loadSavedGame()
+        let seed = record?.seed ?? UInt64.random(in: 1...999_999)
+        let rules = record?.rules ?? Difficulty.current.rules
         let terrain = GameMap.generateTerrain(seed: seed)
-        let session = GameSession(map: terrain, seed: seed)
+        let session = GameSession(map: terrain, rules: rules, seed: seed)
         self.session = session
         self.map = session.map
         self.seed = seed
@@ -127,14 +183,19 @@ final class GameModel {
             worldHeight: Double(terrain.height) * RoadNetwork.cellSize
         )
         bestScore = UserDefaults.standard.integer(forKey: Self.bestScoreKey)
+        if let record, record.steps > 0 || !record.actions.isEmpty {
+            pendingResume = record
+            resumeProgress = 0
+        }
         startSession()
+        soundsArmed = pendingResume == nil
     }
 
-    /// Starts a new game on a new random map.
+    /// Starts a new game on a new random map, with the difficulty chosen in the settings.
     func newGame() {
         let seed = UInt64.random(in: 1...999_999)
         let terrain = GameMap.generateTerrain(seed: seed)
-        session = GameSession(map: terrain, seed: seed)
+        session = GameSession(map: terrain, rules: Difficulty.current.rules, seed: seed)
         self.seed = seed
         camera = MapCamera(
             worldWidth: Double(terrain.width) * RoadNetwork.cellSize,
@@ -142,7 +203,75 @@ final class GameModel {
         )
         isNewBest = false
         isRunning = true
+        pendingResume = nil
+        resumeProgress = nil
+        soundsArmed = false
         startSession()
+        soundsArmed = true
+        lastSavedStep = 0
+        save()
+    }
+
+    func resetBestScore() {
+        bestScore = 0
+        isNewBest = false
+        UserDefaults.standard.set(0, forKey: Self.bestScoreKey)
+    }
+
+    // MARK: - Saving
+
+    /// The game in progress, in Application Support (saved by the system with the app's data).
+    private static var saveURL: URL? {
+        guard let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return folder.appendingPathComponent("current-game.json")
+    }
+
+    private static func loadSavedGame() -> GameRecord? {
+        guard let url = saveURL, let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(GameRecord.self, from: data),
+              record.format == GameRecord.currentFormat else { return nil }
+        return record
+    }
+
+    /// Saves the game in progress (only its seed, rules and actions: see `GameRecord`).
+    func save() {
+        guard pendingResume == nil, let url = Self.saveURL else { return }
+        if session.phase == .over {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(session.record)
+            try data.write(to: url, options: .atomic)
+            lastSavedStep = session.stepCount
+        } catch {
+            // A failed save only means the game cannot be resumed; the game itself goes on.
+        }
+    }
+
+    /// Replays the saved game in chunks, letting the screen show the progress.
+    private func resume(_ record: GameRecord) async {
+        let chunk = 1500
+        var target = 0
+        while session.stepCount < record.steps && !Task.isCancelled {
+            target = min(record.steps, session.stepCount + chunk)
+            session.replay(record, upTo: target)
+            resumeProgress = record.steps > 0 ? Double(session.stepCount) / Double(record.steps) : 1
+            if session.stepCount < target { break }
+            // A short pause lets the screen draw the progress between two chunks.
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        session.replay(record, upTo: record.steps)
+        pendingResume = nil
+        resumeProgress = nil
+        networkChanged()
+        refreshGameState()
+        snapshot = session.simulation.snapshot()
+        lastSavedStep = session.stepCount
+        soundsArmed = true
     }
 
     private func startSession() {
@@ -156,8 +285,14 @@ final class GameModel {
         snapshot = session.simulation.snapshot()
     }
 
-    /// Copies the state of the game that the screen shows (buildings, demands, score, day).
+    /// Copies the state of the game that the screen shows (buildings, demands, score, day), and
+    /// plays the sounds of what changed.
     private func refreshGameState() {
+        let previousScore = score
+        let previousDay = day
+        let previousBuildings = map.houses.count + map.destinations.count
+        let wasOverflowing = isOverflowing
+        let previousPhase = phase
         if session.map.houses.count != map.houses.count || session.map.destinations.count != map.destinations.count {
             map = session.map
             updateScenery()
@@ -192,11 +327,22 @@ final class GameModel {
                 gameEnded()
             }
         }
+        guard soundsArmed else { return }
+        let sounds = SoundPlayer.shared
+        if phase != previousPhase {
+            if phase == .over { sounds.play(.gameOver) }
+            if phase == .choosingReward { sounds.play(.reward) }
+        }
+        if isOverflowing && !wasOverflowing { sounds.play(.alarm) }
+        if score > previousScore { sounds.play(.delivery) }
+        if day > previousDay { sounds.play(.newDay) }
+        if map.houses.count + map.destinations.count > previousBuildings && day == previousDay { sounds.play(.spawn) }
     }
 
     private func gameEnded() {
         draft = .empty
         draftCells = []
+        save()
         if score > bestScore {
             bestScore = score
             isNewBest = true
@@ -243,6 +389,11 @@ final class GameModel {
             let now = clock.now
             let elapsed = now - last
             last = now
+            if let record = pendingResume {
+                await resume(record)
+                last = clock.now
+                continue
+            }
             guard isRunning, session.phase == .playing else { continue }
             let components = elapsed.components
             let seconds = Double(components.seconds) + Double(components.attoseconds) / 1e18
@@ -258,6 +409,8 @@ final class GameModel {
             if steps > 0 {
                 snapshot = session.simulation.snapshot()
                 refreshGameState()
+                // Saves about every 10 simulated seconds, besides after each action.
+                if session.stepCount - lastSavedStep >= 300 { save() }
             }
         }
     }
@@ -266,7 +419,7 @@ final class GameModel {
 
     func dragChanged(start: CGPoint, location: CGPoint, translation: CGSize, viewSize: CGSize) {
         isDragging = true
-        guard !strokeCancelled, !isPinching else { return }
+        guard !strokeCancelled, !isPinching, pendingResume == nil else { return }
         // Once the game is over, the map can still be looked at but not changed.
         guard phase == .playing || tool == .move else { return }
         switch tool {
@@ -286,7 +439,9 @@ final class GameModel {
             if let segment = RoadPlanner.segment(near: world.x, world.y, in: session.simulation.network, radius: radius),
                session.erase(segment) {
                 eraseFeedback += 1
+                SoundPlayer.shared.play(.erase)
                 networkChanged()
+                save()
             }
         case .move:
             let dx = Double(translation.width - lastPanTranslation.width)
@@ -302,11 +457,14 @@ final class GameModel {
             let built = session.build(draft)
             if built > 0 {
                 buildFeedback += 1
+                SoundPlayer.shared.play(.build)
                 networkChanged()
+                save()
             }
         }
         if tool == .build && !strokeCancelled && draft.reason != nil {
             blockedFeedback += 1
+            SoundPlayer.shared.play(.blocked)
         }
         draft = .empty
         draftCells = []
@@ -316,10 +474,11 @@ final class GameModel {
 
     /// A tap on the map: with the Equip tool, opens the choice for the junction under the finger.
     func tapped(at location: CGPoint, viewSize: CGSize) {
-        guard tool == .equip, phase == .playing else { return }
+        guard tool == .equip, phase == .playing, pendingResume == nil else { return }
         let point = cell(at: location, viewSize: viewSize)
         guard let control = session.junctionControl(at: point) else {
             blockedFeedback += 1
+            SoundPlayer.shared.play(.blocked)
             return
         }
         equipTarget = point
@@ -332,6 +491,8 @@ final class GameModel {
         guard let point = equipTarget else { return }
         if session.equip(control, at: point) {
             buildFeedback += 1
+            SoundPlayer.shared.play(.equip)
+            save()
         }
         equipTarget = nil
         equipTargetControl = nil
@@ -343,6 +504,7 @@ final class GameModel {
         session.chooseReward(index)
         refreshGameState()
         networkChanged()
+        save()
     }
 
     func pinchChanged(_ magnification: Double, viewSize: CGSize) {

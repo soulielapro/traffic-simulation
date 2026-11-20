@@ -218,23 +218,59 @@ public struct GameMap: Sendable, Equatable {
         return fallback
     }
 
-    /// A free cell for a new house, preferably 3 to 8 cells from `anchor` (a destination of its
-    /// colour), with free land next to it. Nil when the map is too crowded.
-    func spotForHouse(near anchor: GridPoint?, network: RoadNetwork, random: inout SeededGenerator) -> GridPoint? {
-        for attempt in 0..<600 {
-            let candidate: GridPoint
-            if let anchor, attempt < 400 {
-                candidate = GridPoint(anchor.x - 8 + random.index(below: 17), anchor.y - 8 + random.index(below: 17))
-                let distance = candidate.distance(to: anchor)
-                guard distance >= 3, distance <= 8 else { continue }
-            } else {
-                candidate = GridPoint(1 + random.index(below: width - 2), 1 + random.index(below: height - 2))
+    /// A free cell for a new house, close to its destination and cheap to connect: 2 to 5 cells
+    /// from `anchor` (a destination of its colour), as close as possible to `targets` (the cells
+    /// of the roads that lead to that destination, or the destination itself while it has no
+    /// road), with some randomness. Houses of a colour thus grow in a neighbourhood around their
+    /// destination, as in a real town. Nil when the map is too crowded.
+    func spotForHouse(
+        near anchor: GridPoint?,
+        joining targets: [GridPoint],
+        network: RoadNetwork,
+        random: inout SeededGenerator
+    ) -> GridPoint? {
+        func fits(_ candidate: GridPoint) -> Bool {
+            guard candidate.x >= 1, candidate.y >= 1, candidate.x <= width - 2, candidate.y <= height - 2 else { return false }
+            guard isFree(candidate, network: network), landAround(candidate) >= 3 else { return false }
+            return destinations.allSatisfy({ $0.point.chebyshevDistance(to: candidate) >= 2 })
+                && houses.allSatisfy({ $0.point.distance(to: candidate) >= 1.5 })
+        }
+        if let anchor {
+            // A road cannot go through a building: only road cells can be joined, or the
+            // destination itself while it has no road yet.
+            let roads = targets.filter { !isBuilding($0) }
+            let joinable = roads.isEmpty ? [anchor] : roads
+            // Within 5 cells of the destination first, then within 9.
+            for reach in [5, 9] {
+                let top = max(1, anchor.y - reach)
+                let bottom = min(height - 2, anchor.y + reach)
+                let left = max(1, anchor.x - reach)
+                let right = min(width - 2, anchor.x + reach)
+                guard top <= bottom, left <= right else { break }
+                var best: GridPoint?
+                var bestScore = Double.infinity
+                for y in top...bottom {
+                    for x in left...right {
+                        let candidate = GridPoint(x, y)
+                        guard candidate.chebyshevDistance(to: anchor) >= 2, fits(candidate) else { continue }
+                        var join = Int.max
+                        for target in joinable {
+                            join = min(join, target.chebyshevDistance(to: candidate))
+                        }
+                        let score = Double(join) + 0.25 * Double(candidate.chebyshevDistance(to: anchor)) + 1.2 * random.nextUnit()
+                        if score < bestScore {
+                            bestScore = score
+                            best = candidate
+                        }
+                    }
+                }
+                if let best { return best }
             }
-            guard candidate.x >= 1, candidate.y >= 1, candidate.x <= width - 2, candidate.y <= height - 2 else { continue }
-            guard isFree(candidate, network: network), landAround(candidate) >= 3 else { continue }
-            guard destinations.allSatisfy({ $0.point.distance(to: candidate) >= 2.5 }),
-                  houses.allSatisfy({ $0.point.distance(to: candidate) >= 1.5 }) else { continue }
-            return candidate
+        }
+        // Anywhere on the map.
+        for _ in 0..<600 {
+            let candidate = GridPoint(1 + random.index(below: width - 2), 1 + random.index(below: height - 2))
+            if fits(candidate) { return candidate }
         }
         return nil
     }

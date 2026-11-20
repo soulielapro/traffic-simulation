@@ -394,3 +394,85 @@ struct EquipmentTests {
         #expect(session.time > frozen)
     }
 }
+
+@Suite("Saved games")
+struct SavedGameTests {
+    @Test("A game rebuilt from its record, through a JSON file, is exactly the same")
+    func replayMatchesOriginal() throws {
+        let rules = GameRules(dayLength: 20, startingStock: 40, startingInventory: Inventory(roundabouts: 1, bridges: 1))
+        let original = GameSession(map: GameMap.generateTerrain(seed: 21), rules: rules, seed: 21)
+        original.advance(by: 25)
+        let house = original.map.houses[0].point
+        let destination = original.map.destinations[0].point
+        original.build(original.plan(cells: CellPath.between(house, destination)))
+        original.advance(by: 40)
+        if let first = original.simulation.network.roadSegments.first {
+            original.erase(first)
+        }
+        original.build(original.plan(cells: CellPath.between(house, destination)))
+        while original.phase == .playing && original.time < 170 {
+            original.advance(by: 1)
+        }
+        if original.phase == .choosingReward {
+            original.chooseReward(0)
+        }
+        original.advance(by: 10)
+        #expect(!original.record.actions.isEmpty)
+
+        let data = try JSONEncoder().encode(original.record)
+        let saved = try JSONDecoder().decode(GameRecord.self, from: data)
+        #expect(saved == original.record)
+
+        let copy = GameSession(map: GameMap.generateTerrain(seed: saved.seed), rules: saved.rules, seed: saved.seed)
+        copy.replay(saved, upTo: 1500)
+        #expect(copy.stepCount == 1500)
+        copy.replay(saved, upTo: Int.max)
+        #expect(copy.stepCount == original.stepCount)
+        #expect(copy.record == original.record)
+        #expect(copy.map == original.map)
+        #expect(copy.score == original.score)
+        #expect(copy.stock == original.stock)
+        #expect(copy.inventory == original.inventory)
+        #expect(copy.phase == original.phase)
+        #expect(copy.simulation.snapshot().vehicles == original.simulation.snapshot().vehicles)
+    }
+}
+
+@Suite("Balance")
+struct BalanceTests {
+    @Test("New houses grow close to their destination", arguments: [4, 11, 23] as [UInt64])
+    func housesStayClose(seed: UInt64) {
+        let session = GameSession(map: GameMap.generateTerrain(seed: seed), seed: seed)
+        session.advance(by: 300)
+        #expect(session.map.houses.count >= 6)
+        for house in session.map.houses {
+            let destination = session.map.destinations.first { $0.color == house.color }
+            #expect(destination != nil)
+            if let destination {
+                let distance = house.point.chebyshevDistance(to: destination.point)
+                #expect(distance >= 2 && distance <= 5)
+            }
+        }
+    }
+
+    @Test("Houses without a road add no demand beyond the minimum")
+    func unconnectedHousesAddNoDemand() {
+        let map = GameMap(
+            terrain: GridMap(width: 12, height: 6),
+            houses: [
+                House(point: GridPoint(1, 1), color: .blue),
+                House(point: GridPoint(1, 4), color: .blue),
+                House(point: GridPoint(4, 1), color: .blue),
+                House(point: GridPoint(4, 4), color: .blue),
+            ],
+            destinations: [Destination(point: GridPoint(10, 1), color: .blue)]
+        )
+        let rules = GameRules(pinsPerMinutePerHouse: 6, minimumDemandHouses: 2, overflowDelay: 10_000, spawnsBuildings: false)
+        let session = GameSession(map: map, rules: rules, seed: 3)
+        session.advance(by: 200)
+        // Two houses counted: about 12 demands a minute after the first one at 20 s (four houses
+        // would give about twice as many).
+        let pins = session.destinationStatuses[0].pins
+        #expect(pins >= 25 && pins <= 54)
+    }
+}

@@ -5,6 +5,18 @@ import TrafficEngine
 /// The game map: draw roads with a finger, erase them, move and zoom the map.
 struct GameView: View {
     @Bindable var model: GameModel
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(SettingsKeys.showCongestion) private var showCongestion = true
+    @AppStorage(SettingsKeys.ambientEffects) private var ambientEffects = true
+    @AppStorage(SettingsKeys.haptics) private var hapticsEnabled = true
+    @AppStorage(HelpKeys.tutorialSeen) private var tutorialSeen = false
+    @State private var isSettingsPresented = false
+    @State private var isLegendPresented = false
+    @State private var isTutorialPresented = false
+    /// Set by the legend to open the tutorial once it has closed.
+    @State private var wantsTutorial = false
+    /// Whether the game was running when a help screen opened (it pauses meanwhile).
+    @State private var wasRunningBeforeHelp = false
 
     var body: some View {
         NavigationStack {
@@ -22,9 +34,9 @@ struct GameView: View {
                     houseStatuses: model.houseStatuses,
                     destinationStatuses: model.destinationStatuses,
                     overflowPins: GameRules().overflowPins,
-                    showCongestion: model.showCongestion,
+                    showCongestion: showCongestion,
                     showGrid: model.tool == .build,
-                    ambient: model.ambientEffects,
+                    ambient: ambientEffects,
                     dayLength: GameRules().dayLength
                 )
                 .contentShape(Rectangle())
@@ -65,6 +77,13 @@ struct GameView: View {
             .navigationTitle("Semaine \(model.week) · jour \(model.dayOfWeek)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        openLegend()
+                    } label: {
+                        Label("Légende", systemImage: "questionmark.circle")
+                    }
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         model.isRunning.toggle()
@@ -79,7 +98,9 @@ struct GameView: View {
             await model.run()
         }
         .overlay {
-            if model.phase == .over {
+            if let progress = model.resumeProgress {
+                resumeCard(progress)
+            } else if model.phase == .over {
                 gameOverCard
             } else if model.phase == .choosingReward {
                 rewardCard
@@ -105,9 +126,67 @@ struct GameView: View {
         } message: {
             Text(equipMessage)
         }
-        .sensoryFeedback(.success, trigger: model.buildFeedback)
-        .sensoryFeedback(.impact(weight: .light), trigger: model.eraseFeedback)
-        .sensoryFeedback(.warning, trigger: model.blockedFeedback)
+        .sensoryFeedback(.success, trigger: model.buildFeedback) { _, _ in hapticsEnabled }
+        .sensoryFeedback(.impact(weight: .light), trigger: model.eraseFeedback) { _, _ in hapticsEnabled }
+        .sensoryFeedback(.warning, trigger: model.blockedFeedback) { _, _ in hapticsEnabled }
+        .onChange(of: scenePhase) {
+            if scenePhase != .active {
+                model.save()
+            }
+        }
+        .sheet(isPresented: $isSettingsPresented) {
+            SettingsView(model: model)
+        }
+        .sheet(isPresented: $isLegendPresented, onDismiss: { legendClosed() }) {
+            LegendView(wantsTutorial: $wantsTutorial)
+        }
+        .sheet(isPresented: $isTutorialPresented, onDismiss: { tutorialClosed() }) {
+            TutorialView()
+        }
+        .onAppear {
+            if !tutorialSeen {
+                openTutorial()
+            }
+        }
+    }
+
+    // MARK: Help
+
+    private func pauseForHelp() {
+        wasRunningBeforeHelp = model.isRunning
+        model.isRunning = false
+    }
+
+    private func resumeAfterHelp() {
+        if wasRunningBeforeHelp {
+            model.isRunning = true
+        }
+        wasRunningBeforeHelp = false
+    }
+
+    private func openLegend() {
+        pauseForHelp()
+        isLegendPresented = true
+    }
+
+    private func openTutorial() {
+        pauseForHelp()
+        isTutorialPresented = true
+    }
+
+    private func legendClosed() {
+        if wantsTutorial {
+            // The game stays paused: the tutorial follows the legend.
+            wantsTutorial = false
+            isTutorialPresented = true
+        } else {
+            resumeAfterHelp()
+        }
+    }
+
+    private func tutorialClosed() {
+        tutorialSeen = true
+        resumeAfterHelp()
     }
 
     private var bottomPanel: some View {
@@ -138,6 +217,7 @@ struct GameView: View {
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 14) {
+                Label("S\(model.week) · J\(model.dayOfWeek)", systemImage: "calendar")
                 Label("\(model.score)", systemImage: "star.fill")
                 Label("\(model.stock)", systemImage: "road.lanes")
                 Label("\(model.vehicleCount)", systemImage: "car.fill")
@@ -147,7 +227,7 @@ struct GameView: View {
             .font(.callout.monospacedDigit())
             .labelStyle(.titleAndIcon)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(model.score) livraisons, \(model.stock) tronçons restants, \(model.vehicleCount) voitures, \(model.pinsTotal) demandes en attente")
+            .accessibilityLabel("Semaine \(model.week), jour \(model.dayOfWeek), \(model.score) livraisons, \(model.stock) tronçons restants, \(model.vehicleCount) voitures, \(model.pinsTotal) demandes en attente")
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -180,6 +260,23 @@ struct GameView: View {
         }
         .padding(24)
         .frame(maxWidth: 340)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(radius: 12)
+        .padding()
+    }
+
+    private func resumeCard(_ progress: Double) -> some View {
+        VStack(spacing: 12) {
+            Text("Reprise de la partie")
+                .font(.headline)
+            ProgressView(value: progress)
+            Text("La partie est rejouée en accéléré jusqu'à l'endroit où tu l'avais laissée.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
+        .frame(maxWidth: 320)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(radius: 12)
         .padding()
@@ -255,8 +352,22 @@ struct GameView: View {
                 Text("×2").tag(2.0)
                 Text("×4").tag(4.0)
             }
-            Toggle("Afficher les bouchons", isOn: $model.showCongestion)
-            Toggle("Ambiance (jour et nuit, nuages)", isOn: $model.ambientEffects)
+            Toggle("Afficher les bouchons", isOn: $showCongestion)
+            Button {
+                openLegend()
+            } label: {
+                Label("Légende", systemImage: "questionmark.circle")
+            }
+            Button {
+                openTutorial()
+            } label: {
+                Label("Tutoriel", systemImage: "graduationcap")
+            }
+            Button {
+                isSettingsPresented = true
+            } label: {
+                Label("Réglages…", systemImage: "gearshape")
+            }
         } label: {
             Label("Réglages", systemImage: "slider.horizontal.3")
         }

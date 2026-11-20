@@ -246,6 +246,12 @@ struct MapDecor: @unchecked Sendable {
         lake(&water, minimum: 1, inset: 0)
         lake(&deepWater, minimum: 2, inset: 0.12)
         lake(&deepestWater, minimum: 3, inset: 0.2)
+        // The discs overlap: merge each shape into its outline, so that the shoreline drawn
+        // around the water follows the lake instead of circling every disc (iOS 17 and later).
+        beach = beach.normalized(eoFill: false)
+        water = water.normalized(eoFill: false)
+        deepWater = deepWater.normalized(eoFill: false)
+        deepestWater = deepestWater.normalized(eoFill: false)
         for point in waterCells {
             let c = center(point)
             for _ in 0..<2 {

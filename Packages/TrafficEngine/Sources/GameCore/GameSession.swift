@@ -2,7 +2,7 @@ import Foundation
 import TrafficEngine
 
 /// Equipment the player owns and has not used yet.
-public struct Inventory: Sendable, Equatable {
+public struct Inventory: Sendable, Equatable, Codable {
     public var roundabouts: Int
     public var trafficLights: Int
     public var bridges: Int
@@ -35,7 +35,7 @@ public enum Reward: Sendable, Equatable, Hashable {
 }
 
 /// Settings of a game. The defaults are the normal game; tests change some of them.
-public struct GameRules: Sendable, Equatable {
+public struct GameRules: Sendable, Equatable, Codable {
     /// Simulated seconds in a game day.
     public var dayLength: Double
     /// Road tiles at the start, given every new day, and given at the start of every week.
@@ -46,9 +46,14 @@ public struct GameRules: Sendable, Equatable {
     public var startingInventory: Inventory
     /// Cars of each house: a house can serve that many demands at once.
     public var carsPerHouse: Int
-    /// Demands ("pins") that appear at a destination per minute, per house of its colour, on
-    /// the first day; the rate grows by `demandGrowthPerDay` every day.
+    /// Demands ("pins") that appear at a destination per minute, per house of its colour that
+    /// has a road to it, on the first day; the rate grows by `demandGrowthPerDay` every day.
+    /// Houses not yet connected do not add demand, so a house the player cannot reach in time
+    /// does not make the game harder.
     public var pinsPerMinutePerHouse: Double
+    /// Houses counted for the demand even when fewer are connected (at most the houses of the
+    /// colour): a destination asks for visits from the start.
+    public var minimumDemandHouses: Int
     public var demandGrowthPerDay: Double
     /// From this many demands not yet served, a destination overflows and its countdown runs.
     public var overflowPins: Int
@@ -65,12 +70,13 @@ public struct GameRules: Sendable, Equatable {
 
     public init(
         dayLength: Double = 120,
-        startingStock: Int = 30,
-        dailyStock: Int = 5,
+        startingStock: Int = 35,
+        dailyStock: Int = 6,
         weeklyStock: Int = 20,
         startingInventory: Inventory = Inventory(roundabouts: 1, bridges: 1),
         carsPerHouse: Int = 2,
         pinsPerMinutePerHouse: Double = 0.6,
+        minimumDemandHouses: Int = 2,
         demandGrowthPerDay: Double = 0.12,
         overflowPins: Int = 8,
         overflowDelay: Double = 60,
@@ -86,6 +92,7 @@ public struct GameRules: Sendable, Equatable {
         self.startingInventory = startingInventory
         self.carsPerHouse = carsPerHouse
         self.pinsPerMinutePerHouse = pinsPerMinutePerHouse
+        self.minimumDemandHouses = minimumDemandHouses
         self.demandGrowthPerDay = demandGrowthPerDay
         self.overflowPins = overflowPins
         self.overflowDelay = overflowDelay
@@ -143,6 +150,12 @@ public final class GameSession {
     public private(set) var phase = GamePhase.playing
     /// Segments built since the start (used to trigger feedback on screen).
     public private(set) var builtSegments = 0
+    /// Simulation steps played since the start (pauses do not count).
+    public private(set) var stepCount = 0
+    /// Everything needed to rebuild this game exactly: the seed, the rules and the player's
+    /// actions with the step at which each happened (see `GameRecord`).
+    public private(set) var record: GameRecord
+    private var replayIndex = 0
 
     private var random: SeededGenerator
     private var houseStates: [HouseState] = []
@@ -181,6 +194,7 @@ public final class GameSession {
         self.inventory = rules.startingInventory
         self.random = SeededGenerator(seed: seed ^ 0x5EED_0F_6A3E)
         self.nextHouseTime = rules.houseInterval
+        self.record = GameRecord(seed: seed, rules: rules)
 
         // The network does not check the terrain itself: bridges and tunnels are allowed by the
         // road planner, which knows the inventory.
@@ -212,6 +226,8 @@ public final class GameSession {
     public func step() {
         guard phase == .playing else { return }
         simulation.step()
+        stepCount += 1
+        record.steps = stepCount
         update()
     }
 
@@ -282,6 +298,9 @@ public final class GameSession {
             count += 1
         }
         builtSegments += count
+        if count > 0 {
+            record.actions.append(RecordedAction(step: stepCount, action: .build(plan)))
+        }
         return count
     }
 
@@ -296,6 +315,7 @@ public final class GameSession {
                 try? simulation.removeRoad(from: part.a, to: part.b)
             }
             if crossing.kind == .bridge { inventory.bridges += 1 } else { inventory.tunnels += 1 }
+            record.actions.append(RecordedAction(step: stepCount, action: .erase(segment)))
             return true
         }
         do {
@@ -304,6 +324,7 @@ public final class GameSession {
             return false
         }
         if kind == .motorway { inventory.motorwayTiles += 1 } else { stock += 1 }
+        record.actions.append(RecordedAction(step: stepCount, action: .erase(segment)))
         return true
     }
 
@@ -338,6 +359,7 @@ public final class GameSession {
         case .automatic: break
         }
         simulation.setControl(control, at: point)
+        record.actions.append(RecordedAction(step: stepCount, action: .equip(control, point)))
         return true
     }
 
@@ -356,6 +378,38 @@ public final class GameSession {
         }
         offeredRewards = []
         phase = .playing
+        record.actions.append(RecordedAction(step: stepCount, action: .chooseReward(index)))
+    }
+
+    // MARK: - Replay
+
+    /// Plays a recorded game again, up to step `target` (at most `record.steps`): the same
+    /// seed, rules and actions at the same steps give exactly the same game. Call it on a new
+    /// session made with the record's seed and rules, in several calls if needed (each one
+    /// carries on where the previous one stopped). The session records the actions again as
+    /// it replays them, so its own record ends up equal to the one replayed.
+    public func replay(_ source: GameRecord, upTo target: Int) {
+        let end = min(target, source.steps)
+        while true {
+            while replayIndex < source.actions.count && source.actions[replayIndex].step <= stepCount {
+                apply(source.actions[replayIndex].action)
+                replayIndex += 1
+            }
+            guard stepCount < end else { break }
+            let before = stepCount
+            step()
+            // Paused (waiting for a reward that the record does not hold, or lost): stop.
+            if stepCount == before { break }
+        }
+    }
+
+    private func apply(_ action: PlayerAction) {
+        switch action {
+        case .build(let plan): build(plan)
+        case .erase(let segment): erase(segment)
+        case .equip(let control, let point): equip(control, at: point)
+        case .chooseReward(let index): chooseReward(index)
+        }
     }
 
     private func offerRewards() {
@@ -458,7 +512,10 @@ public final class GameSession {
             }
             guard time >= destinationStates[index].nextPinTime else { continue }
             destinationStates[index].unassigned += 1
-            let perMinute = rules.pinsPerMinutePerHouse * Double(houses) * growth
+            let node = destinationStates[index].node
+            let connected = houseStates.filter { $0.house.color == color && simulation.canReach(from: $0.node, to: node) }.count
+            let counted = max(connected, min(houses, rules.minimumDemandHouses))
+            let perMinute = rules.pinsPerMinutePerHouse * Double(counted) * growth
             let interval = 60 / max(perMinute, 0.001)
             destinationStates[index].nextPinTime = time + interval * (0.7 + 0.6 * random.nextUnit())
         }
@@ -542,8 +599,32 @@ public final class GameSession {
 
     private func spawnHouse(color: BuildingColor) {
         let anchor = destinationStates.first { $0.destination.color == color }?.destination.point
-        guard let point = map.spotForHouse(near: anchor, network: simulation.network, random: &random) else { return }
+        let targets = anchor.map { roadCells(connectedTo: $0) } ?? []
+        guard let point = map.spotForHouse(near: anchor, joining: targets, network: simulation.network, random: &random) else { return }
         addHouse(House(point: point, color: color))
+    }
+
+    /// The cells a new road can join to reach `point`: the cells of the roads connected to it,
+    /// or the point itself while it has no road. Sorted, so that the game stays reproducible.
+    private func roadCells(connectedTo point: GridPoint) -> [GridPoint] {
+        let segments = simulation.network.roadSegments
+        var neighbours: [GridPoint: [GridPoint]] = [:]
+        for segment in segments {
+            neighbours[segment.a, default: []].append(segment.b)
+            neighbours[segment.b, default: []].append(segment.a)
+        }
+        var seen: Set<GridPoint> = [point]
+        var queue = [point]
+        var head = 0
+        while head < queue.count {
+            let current = queue[head]
+            head += 1
+            for next in neighbours[current] ?? [] where !seen.contains(next) {
+                seen.insert(next)
+                queue.append(next)
+            }
+        }
+        return queue.sorted()
     }
 
     private func addDestination(_ destination: Destination) {

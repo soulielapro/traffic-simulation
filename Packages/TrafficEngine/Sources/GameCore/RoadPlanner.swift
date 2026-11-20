@@ -23,7 +23,7 @@ public enum CellPath {
 }
 
 /// Why a road cannot be built further.
-public enum BlockReason: Sendable, Equatable {
+public enum BlockReason: Sendable, Equatable, Codable {
     case outsideMap
     /// Water or mountain, and no bridge or tunnel left to cross it.
     case terrain
@@ -43,8 +43,8 @@ public enum BlockReason: Sendable, Equatable {
 
 /// A bridge or a tunnel: straight segments over water or through a mountain, between two land
 /// cells. It uses one bridge or tunnel from the inventory, and no road tile.
-public struct Crossing: Sendable, Equatable {
-    public enum Kind: Sendable, Equatable {
+public struct Crossing: Sendable, Equatable, Codable {
+    public enum Kind: Sendable, Equatable, Codable {
         case bridge
         case tunnel
     }
@@ -60,7 +60,7 @@ public struct Crossing: Sendable, Equatable {
 
 /// What a finger stroke would build: the new road segments, in order, up to the first one that
 /// cannot be built.
-public struct RoadPlan: Sendable, Equatable {
+public struct RoadPlan: Sendable, Equatable, Codable {
     /// Segments to build, crossings included; existing roads crossed by the stroke are not
     /// repeated (they are free).
     public let segments: [RoadSegment]

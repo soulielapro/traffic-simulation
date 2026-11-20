@@ -20,7 +20,7 @@ Traffic Simulation est un jeu personnel pour iPhone et iPad, inspiré de Mini Mo
 1. **Moteur de trafic testé et banc d'essai** (0.1.0, livré) : grille, graphe routier, modèle de conduite IDM, carrefours, itinéraires adaptatifs, tests de réalisme ; appli de démonstration avec trois expériences.
 2. **Carte du jeu et tracé des routes** (0.2.0, livré) : carte générée (lac, montagnes), tracé au doigt avec stock de tronçons, gomme, zoom et déplacement, réseau modifiable pendant la simulation, quelques maisons et destinations fixes.
 3. **La partie** (0.3.0, livré) : maisons et destinations qui apparaissent au fil des jours, demandes (pins) servies par des allers-retours, compte à rebours et défaite, score et record.
-4. **Progression** : 4a (0.4.0, livré) récompense hebdomadaire au choix, ponts, tunnels, autoroutes, pose de giratoires et de feux ; 4b (0.5.0, à faire) sons, réglages, sauvegarde de la partie en cours.
+4. **Progression** : 4a (0.4.0, livré) récompense hebdomadaire au choix, ponts, tunnels, autoroutes, pose de giratoires et de feux ; 4b (0.5.0, livré) sons, réglages, sauvegarde de la partie en cours.
 5. Ajouts : défi quotidien à graine fixe, bac à sable, éditeur de cartes, météo et travaux, statistiques, mode daltonien, retour haptique.
 
 ## Architecture
@@ -33,8 +33,9 @@ traffic-simulation/
 │   ├── BenchModel.swift          # banc d'essai : boucle, choix de l'expérience
 │   ├── NetworkGeometry.swift     # segments des voies en mètres, pour le dessin
 │   ├── MapDecor.swift            # décor de la carte (prairie, champs, lacs, montagnes, forêts, nuages)
-│   ├── Views/                    # GameView, GameCanvas, BenchView, ControlsPanel, TrafficCanvas
-│   └── Resources/Assets.xcassets # icône provisoire 1024 px, couleur d'accent
+│   ├── SoundPlayer.swift         # effets sonores (session audio « ambient »)
+│   ├── Views/                    # GameView, GameCanvas, MapPieces, LegendView, TutorialView, SettingsView, BenchView, ControlsPanel, TrafficCanvas
+│   └── Resources/                # Assets.xcassets (icône, couleur d'accent), Sounds/ (10 fichiers WAV)
 ├── Packages/TrafficEngine/       # moteur sans interface, testé par `swift test`
 │   ├── Sources/TrafficEngine/
 │   │   ├── Grid.swift            # GridPoint, Terrain, GridMap
@@ -50,8 +51,9 @@ traffic-simulation/
 │   │   ├── GameMap.swift         # terrain, maisons, destinations, génération par graine
 │   │   ├── RoadPlanner.swift     # cases sous le doigt, plan de construction, gomme
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
-│   │   └── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score
-│   └── Tests/                    # 63 tests Swift Testing en 14 suites (moteur et jeu)
+│   │   ├── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score, rejeu
+│   │   └── GameRecord.swift      # partie sauvegardée : graine, règles, actions numérotées par pas
+│   └── Tests/                    # 66 tests Swift Testing en 16 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -87,10 +89,10 @@ Résultats de calibrage (prototype, anneau de 2 km sans virages) : fluide jusqu'
 Réglages dans `GameRules` (valeurs par défaut ci-dessous).
 
 - **Temps** : une journée dure 120 s simulées (2 min à ×1). Le titre affiche la semaine et le jour.
-- **Départ** : carte sans bâtiment, puis une destination bleue et deux maisons bleues. Une nouvelle couleur (destination et deux maisons) arrive au début des jours 2, 4 et 7 (4 couleurs au maximum). Une maison supplémentaire apparaît environ toutes les 45 s, pour la couleur qui en a le moins, de préférence à 3 à 8 cases de sa destination, jamais sur une route ni dans l'eau.
-- **Demandes** : chaque destination reçoit des demandes (pins) au rythme de 0,6 par minute et par maison de sa couleur, +12 % par jour, la première 20 s après son apparition. Pour chaque demande, une voiture part de la maison la plus proche de la même couleur qui a encore une voiture chez elle (2 par maison) et une route jusqu'à la destination. Arrivée, elle marque 1 point, reste garée 4 s, puis rentre.
+- **Départ** : carte sans bâtiment, puis une destination bleue et deux maisons bleues. Une nouvelle couleur (destination et deux maisons) arrive au début des jours 2, 4 et 7 (4 couleurs au maximum). Une maison supplémentaire apparaît environ toutes les 45 s, pour la couleur qui en a le moins, jamais sur une route ni dans l'eau. Depuis la 0.5.2, elle se place à 2 à 5 cases de sa destination, au plus près des routes qui y mènent (voir « Équilibrage (0.5.2) »).
+- **Demandes** : chaque destination reçoit des demandes (pins) au rythme de 0,6 par minute et par maison de sa couleur reliée à elle (au moins 2 maisons comptées depuis la 0.5.2), +12 % par jour, la première 20 s après son apparition. Pour chaque demande, une voiture part de la maison la plus proche de la même couleur qui a encore une voiture chez elle (2 par maison) et une route jusqu'à la destination. Arrivée, elle marque 1 point, reste garée 4 s, puis rentre.
 - **Défaite** : dès 8 demandes non servies (en attente ou voiture en route), le compte à rebours de la destination démarre (anneau rouge). S'il atteint 60 s, la partie est perdue. Il repart de zéro si la destination redescend sous 8.
-- **Stock** : 30 tronçons au départ, +5 chaque nouveau jour, +20 au début de chaque semaine.
+- **Stock** : 35 tronçons au départ, +6 chaque nouveau jour, +20 au début de chaque semaine (30 et +5 avant la 0.5.2).
 - **Record** : meilleur score gardé dans `UserDefaults` (clé `bestScore`), d'où la déclaration UserDefaults (raison CA92.1) dans le privacy manifest.
 - Le menu Trafic de la 0.2.0 a disparu : le trafic vient maintenant des demandes.
 
@@ -111,6 +113,37 @@ Réglages dans `GameRules` (valeurs par défaut ci-dessous).
 - **Objets** : routes avec ombre, trottoir, asphalte et marquage central (dès que les cases font plus de 22 points) ; autoroutes à bord jaune ; ponts à garde-corps ; tunnels avec portails ; giratoires avec îlot planté ; maisons avec jardin, haie, toit à deux pans et cheminée ; destinations avec parking marqué et toit coloré ; pins en forme de repère ; voitures avec ombre et pare-brise.
 - **Mise en scène** : carte posée sur un fond sombre avec ombre portée (effet maquette), vignettage. Cycle jour/nuit sur chaque journée de jeu (crépuscule de 72 à 82 % de la journée, nuit jusqu'à 94 %, aube ensuite) avec assombrissement par multiplication, phares et halos des bâtiments par addition de lumière. Menu : « Ambiance (jour et nuit, nuages) » pour couper ces effets.
 - Un aperçu approximatif a été rendu avec Python (PIL) pour régler les couleurs avant livraison ; le rendu réel est celui de SwiftUI.
+
+## Sons, réglages et sauvegarde (0.5.0)
+
+- **Sons** : 10 effets synthétisés pour le projet (script Python avec numpy, aucun son tiers) : construction, effacement, blocage, équipement, livraison, nouveau bâtiment, nouveau jour, récompense, alerte de débordement, fin de partie. WAV mono 44,1 kHz dans `App/Resources/Sounds`, copiés à la racine du bundle. `SoundPlayer` : session audio `.ambient` (se mélange à la musique des autres applis, respecte le mode silencieux), 3 lecteurs par son, intervalle minimal par son (livraison 0,25 s, alerte 2 s). Pas d'entrée Info.plist nécessaire.
+- **Réglages** (`SettingsView`, clés `SettingsKeys` dans UserDefaults via `@AppStorage`) : sons et volume, retours haptiques, ambiance, affichage des bouchons, difficulté (Détendu, Normal, Difficile, appliquée à la nouvelle partie via `Difficulty.rules`), effacement du record, version.
+- **Sauvegarde** : la simulation étant déterministe, `GameRecord` ne contient que la graine, les règles, les actions du joueur (construire un plan, effacer, équiper, choisir une récompense) et le nombre de pas. Fichier JSON `current-game.json` dans Application Support, écrit après chaque action, toutes les 300 étapes (10 s simulées) et quand l'appli passe en arrière-plan ; supprimé en fin de partie. Au lancement, la partie est rejouée en accéléré par tranches de 1 500 pas avec une barre de progression. Le rejeu redonne exactement le même état (test « Saved games »). Limite : une future version qui modifierait le moteur ou les règles ferait diverger le rejeu d'une sauvegarde ancienne (champ `format` prévu pour gérer ce cas).
+
+## Aide : légende et tutoriel (0.5.1)
+
+- **Pièces de carte partagées** : `App/Views/MapPieces.swift` contient le dessin des routes (ombres, trottoirs, asphalte, marquage, ponts, tunnels), des giratoires, des feux, des maisons, des destinations, des pins, de l'anneau rouge et d'une voiture. `GameCanvas` et la légende utilisent les mêmes fonctions : un changement de dessin s'applique partout.
+- **Légende** (`LegendView`) : bouton « ? » en haut à gauche et entrée « Légende » du menu. Chaque élément est dessiné sur un coin de prairie (`MapPictureView`, `LegendPicture`, `PictureLayout` en cases), avec bâtiments, demandes, routes, carrefours, trafic, barre du bas et gestes.
+- **Tutoriel** (`TutorialView`) : 5 pages (relier, pins, dessiner, bouchons, bouton « ? »). Ouvert automatiquement au premier lancement (clé `tutorialSeen` dans UserDefaults, `HelpKeys`), puis depuis la légende ou le menu.
+- La partie se met en pause pendant la légende et le tutoriel, et reprend à la fermeture si elle tournait.
+
+## Équilibrage (0.5.2)
+
+Constat de Laurent sur iPad (0.5.0/0.5.1) : partie perdue vers les jours 4-5 faute de tronçons, avant même d'avoir des bouchons. Prototype Python (200 cartes, joueur idéal qui relie chaque maison en ligne droite au réseau de sa couleur, sans détour) :
+
+| Fin du jour | Maisons | Tronçons nécessaires, ancien placement | Nouveau placement | Stock donné, avant | Stock donné, 0.5.2 |
+|---|---|---|---|---|---|
+| 1 | 4 | 14 | 7 | 30 | 35 |
+| 2 | 9 | 31 | 15 | 35 | 41 |
+| 4 | 16 | 52 | 27 | 45 | 53 |
+| 8 | 25-28 | 75 | 48 | 65 (+20) | 77 (+20) |
+
+- **Placement des maisons** (`GameMap.spotForHouse(near:joining:network:random:)`) : toutes les cases libres à 2-5 cases (distance de Tchebychev) de la destination sont notées : distance à la route la plus proche reliée à la destination (ou à la destination tant qu'elle n'a pas de route) + 0,25 × distance à la destination + hasard (0 à 1,2). La meilleure l'emporte ; à défaut, 2-9 cases, puis n'importe où. Les maisons d'une couleur forment ainsi un quartier autour de leur destination. `GameSession.roadCells(connectedTo:)` calcule les cases de route reliées (parcours en largeur, résultat trié pour la reproductibilité). `GridPoint.chebyshevDistance(to:)` ajouté au moteur.
+- **Demande** : seules les maisons reliées à la destination comptent (`canReach`), avec un minimum de `minimumDemandHouses` = 2 (borné par le nombre de maisons de la couleur). Une maison impossible à relier ne rend donc plus la partie plus difficile, et relier une maison apporte plus de voitures (2) que de demande. La limite devient le trafic : entrée unique des destinations, carrefours saturés.
+- **Stock** : 35 au départ et +6 par jour (Détendu 45, Difficile 30 et +5).
+- **Sauvegarde** : `GameRecord.currentFormat` passe à 2. Une partie en cours sauvegardée par une version antérieure est ignorée (elle ne se rejouerait plus à l'identique).
+- **Lacs** : les disques qui composent un lac sont fusionnés (`Path.normalized(eoFill: false)`, iOS 17+) ; le liseré blanc du rivage ne dessine plus un cercle autour de chaque disque.
+- Semaine et jour ajoutés dans la barre du bas (le titre n'est pas visible sous la barre d'onglets de l'iPad).
 
 ## État des versions
 
@@ -150,6 +183,18 @@ Les versions 0.1.0 à 0.3.0 ont été compilées et installées avec succès (gr
 
 Aucune règle ni aucun moteur modifié. Nouveau fichier `App/MapDecor.swift`, `App/Views/GameCanvas.swift` réécrit, `GameModel` et `GameView` ajustés (décor, interrupteur Ambiance). Non vérifiée sur Codemagic au moment de la livraison.
 
+### 0.5.0 (20 novembre 2026) : sons, réglages, sauvegarde
+
+Non vérifiée sur Codemagic au moment de la livraison. Types rendus `Codable` (GridPoint, RoadSegment, RoadKind, JunctionControl, RoadPlan, Crossing, BlockReason, Inventory, GameRules) ; `GameSession.stepCount`, `record`, `replay(_:upTo:)` ; 1 test ajouté. Appli : `SoundPlayer`, `SettingsView`, `Difficulty`, sauvegarde et reprise dans `GameModel`, carte de reprise, haptique conditionnelle.
+
+### 0.5.1 (20 novembre 2026) : légende et tutoriel
+
+Non vérifiée sur Codemagic au moment de la livraison. Aucun changement de moteur ni de règles. Nouveaux fichiers `MapPieces.swift`, `LegendView.swift`, `TutorialView.swift` ; `GameCanvas` utilise `MapPieces` (rendu identique) ; `GameView` : bouton « ? », entrées Légende et Tutoriel, pause pendant l'aide.
+
+### 0.5.2 (20 novembre 2026) : équilibrage
+
+Non vérifiée sur Codemagic au moment de la livraison. Placement des maisons, demande des maisons reliées, stock, format de sauvegarde 2, contour des lacs, semaine et jour dans la barre du bas. 2 tests ajoutés (suite « Balance ») : 66 tests en 16 suites.
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
@@ -159,5 +204,9 @@ Aucune règle ni aucun moteur modifié. Nouveau fichier `App/MapDecor.swift`, `A
 - À chaque livraison : incrémenter `MARKETING_VERSION`, donner la liste exacte des fichiers et le message de commit, indiquer quoi vérifier dans Codemagic et sur l'appareil.
 
 ## Prochaine étape
+
+Selon les retours sur appareil : équilibrage (rythme des demandes, stock, durée des jours), performances du rendu si besoin, éventuellement musique d'ambiance, défi quotidien à graine fixe, statistiques de fin de partie.
+
+## Ancienne prochaine étape (pour mémoire)
 
 Phase 4b (0.5.0) : sons (construction, effacement, livraison, alerte de débordement), réglages (vitesse, sons, haptique, affichage des bouchons, difficulté), sauvegarde et reprise de la partie en cours. Équilibrage des règles d'après les essais sur appareil.

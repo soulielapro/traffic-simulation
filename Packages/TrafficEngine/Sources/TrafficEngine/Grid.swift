@@ -1,7 +1,7 @@
 import Foundation
 
 /// A cell of the map grid. `x` grows to the right and `y` grows downwards, like the screen.
-public struct GridPoint: Hashable, Sendable, Comparable, CustomStringConvertible {
+public struct GridPoint: Hashable, Sendable, Comparable, Codable, CustomStringConvertible {
     public var x: Int
     public var y: Int
 
@@ -22,6 +22,12 @@ public struct GridPoint: Hashable, Sendable, Comparable, CustomStringConvertible
         let dx = Double(other.x - x)
         let dy = Double(other.y - y)
         return (dx * dx + dy * dy).squareRoot()
+    }
+
+    /// Distance in moves between neighbouring cells, straight or diagonal: the number of road
+    /// tiles of the shortest road between two cells, without obstacles.
+    public func chebyshevDistance(to other: GridPoint) -> Int {
+        max(abs(other.x - x), abs(other.y - y))
     }
 
     public static func < (lhs: GridPoint, rhs: GridPoint) -> Bool {

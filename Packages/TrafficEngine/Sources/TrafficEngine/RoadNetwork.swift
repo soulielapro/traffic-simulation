@@ -26,7 +26,7 @@ public struct LaneID: Hashable, Sendable, Comparable, CustomStringConvertible {
 }
 
 /// The type of road, which sets its speed limit.
-public enum RoadKind: String, Sendable, CaseIterable {
+public enum RoadKind: String, Sendable, CaseIterable, Codable {
     /// Town street, 50 km/h.
     case street
     /// Motorway, 90 km/h.
@@ -42,7 +42,7 @@ public enum RoadKind: String, Sendable, CaseIterable {
 }
 
 /// How the player wants a junction to be managed.
-public enum JunctionControl: String, Sendable, CaseIterable {
+public enum JunctionControl: String, Sendable, CaseIterable, Codable {
     /// Priority rules (yield, first come first served) as soon as three roads or more meet.
     case automatic
     case trafficLight
@@ -87,7 +87,7 @@ public struct Lane: Sendable {
 
 /// A road between two neighbouring cells, without direction: `a` is always the smaller cell
 /// (see `GridPoint.<`), so that the same road always gives the same value.
-public struct RoadSegment: Hashable, Sendable, CustomStringConvertible {
+public struct RoadSegment: Hashable, Sendable, Codable, CustomStringConvertible {
     public let a: GridPoint
     public let b: GridPoint
 
