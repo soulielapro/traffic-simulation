@@ -222,6 +222,9 @@ struct GameSessionTests {
         let node = session.destinationNodes[0].rawValue
         #expect(session.color(ofDestinationNode: node) == .blue)
         #expect(session.color(ofDestinationNode: session.houseNodes[0].rawValue) == nil)
+        // On their way back home, cars keep the colour of their house.
+        #expect(session.color(ofBuildingNode: session.houseNodes[0].rawValue) == .blue)
+        #expect(session.color(ofBuildingNode: node) == .blue)
     }
 
     @Test("A normal game starts with one colour and grows: new houses, a new colour on day 2")

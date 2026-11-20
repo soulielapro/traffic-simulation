@@ -433,6 +433,13 @@ public final class GameSession {
         colorByNode[index]
     }
 
+    /// Colour of the building at a node, destination or house: the colour of the cars driving
+    /// to it (a car keeps its colour on its way back home). Nil for a node without a building.
+    public func color(ofBuildingNode index: Int) -> BuildingColor? {
+        if let color = colorByNode[index] { return color }
+        return houseStates.first { $0.node.rawValue == index }?.house.color
+    }
+
     public var destinationStatuses: [DestinationStatus] {
         destinationStates.map { (state: DestinationState) -> DestinationStatus in
             var progress: Double?

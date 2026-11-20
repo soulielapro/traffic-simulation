@@ -195,6 +195,10 @@ Non vérifiée sur Codemagic au moment de la livraison. Aucun changement de mote
 
 Non vérifiée sur Codemagic au moment de la livraison. Placement des maisons, demande des maisons reliées, stock, format de sauvegarde 2, contour des lacs, semaine et jour dans la barre du bas. 2 tests ajoutés (suite « Balance ») : 66 tests en 16 suites.
 
+### 0.5.3 (20 novembre 2026) : couleur des voitures au retour
+
+La 0.5.2 (avec `import Foundation` dans les tests) a été compilée et installée. Correctif : une voiture qui rentre chez elle roule vers une maison, absente de la table des couleurs ; elle était donc dessinée en bleu (couleur par défaut), d'où l'impression que des voitures bleues desservaient des bâtiments orange. `GameSession.color(ofBuildingNode:)` donne aussi la couleur des maisons ; `GameModel.buildingColors()` couvre destinations et maisons. Test « Cars take the colour of their destination » complété.
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.

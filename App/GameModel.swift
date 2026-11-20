@@ -144,6 +144,8 @@ final class GameModel {
     private(set) var isNewBest = false
     private(set) var camera: MapCamera
     /// Colour index (see `BuildingColor`) of each destination node, for the cars.
+    /// Colour index of the building at each node (destinations and houses): a car takes the
+    /// colour of where it drives, so it keeps its colour on its way back home.
     private(set) var colorByDestination: [Int: Int] = [:]
     // Counters that trigger haptic feedback when they change.
     private(set) var buildFeedback = 0
@@ -296,20 +298,10 @@ final class GameModel {
         if session.map.houses.count != map.houses.count || session.map.destinations.count != map.destinations.count {
             map = session.map
             updateScenery()
-            var colors: [Int: Int] = [:]
-            for node in session.destinationNodes {
-                if let color = session.color(ofDestinationNode: node.rawValue) {
-                    colors[node.rawValue] = color.rawValue
-                }
-            }
-            colorByDestination = colors
+            colorByDestination = buildingColors()
         }
         if colorByDestination.isEmpty {
-            for node in session.destinationNodes {
-                if let color = session.color(ofDestinationNode: node.rawValue) {
-                    colorByDestination[node.rawValue] = color.rawValue
-                }
-            }
+            colorByDestination = buildingColors()
         }
         houseStatuses = session.houseStatuses
         destinationStatuses = session.destinationStatuses
@@ -377,6 +369,16 @@ final class GameModel {
         for house in map.houses { buildings.insert(house.point) }
         for destination in map.destinations { buildings.insert(destination.point) }
         decor.updateTrees(roads: roads, buildings: buildings)
+    }
+
+    private func buildingColors() -> [Int: Int] {
+        var colors: [Int: Int] = [:]
+        for node in session.destinationNodes + session.houseNodes {
+            if let color = session.color(ofBuildingNode: node.rawValue) {
+                colors[node.rawValue] = color.rawValue
+            }
+        }
+        return colors
     }
 
     // MARK: - Animation loop
