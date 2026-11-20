@@ -1,5 +1,5 @@
 // Build settings of the TrafficSimulation target. No secret here: the App Store Connect key and
-// the Team ID live in Codemagic (environment variable group "app_store_2"), see
+// the Team ID live in Codemagic (environment variable group "app_store_3"), see
 // docs/MISE-EN-ROUTE.md.
 
 APP_BUNDLE_ID = com.soulielapro.trafficsimulation

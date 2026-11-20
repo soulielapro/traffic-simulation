@@ -11,7 +11,7 @@ echo "=== Check the App Store Connect API key ==="
 missing=0
 for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_P8 APPLE_TEAM_ID; do
   if [ -z "${!name:-}" ]; then
-    echo "error: variable $name is missing from the app_store_2 group (Codemagic > traffic-simulation > Environment variables)"
+    echo "error: variable $name is missing from the app_store_3 group (Codemagic > traffic-simulation > Environment variables)"
     missing=1
   fi
 done

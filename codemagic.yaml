@@ -4,8 +4,8 @@
 # month, shared with the other apps. Setup: docs/MISE-EN-ROUTE.md.
 #
 # The four App Store Connect values live in Codemagic, never in the repository: environment
-# variable group "app_store_2" of the traffic-simulation app, each variable marked Secret
-# (Codemagic refused the name "app_store" for Bobine and SynoPlayer).
+# variable group "app_store_3" of the traffic-simulation app, each variable marked Secret
+# (Codemagic refused "app_store" and "app_store_2", already used by the other apps).
 #
 # Build numbers: the project's Codemagic build number, which starts at 1 and grows with every
 # build of any workflow.
@@ -17,7 +17,7 @@ workflows:
     environment:
       xcode: latest
       groups:
-        - app_store_2
+        - app_store_3
     scripts:
       - name: Check the key, generate the project, resolve the packages
         script: |

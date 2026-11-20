@@ -12,7 +12,7 @@ Traffic Simulation est un jeu personnel pour iPhone et iPad, inspiré de Mini Mo
 | Version | `MARKETING_VERSION` dans `Config/Base.xcconfig` ; numéro de build = numéro Codemagic |
 | Plateformes | iOS et iPadOS 26.0 minimum, Swift 6 |
 | Build | Codemagic, workflows « TestFlight (iOS) » et « Tests (TrafficEngine) », lancés à la main |
-| Variables Codemagic | groupe `app_store_2` (4 variables Secret, voir `docs/MISE-EN-ROUTE.md`) |
+| Variables Codemagic | groupe `app_store_3` (4 variables Secret, voir `docs/MISE-EN-ROUTE.md`) |
 | Projet Xcode | généré par XcodeGen à partir de `project.yml`, jamais versionné |
 
 ## Plan par phases
@@ -121,7 +121,7 @@ Livré, **rien encore vérifié sur Codemagic ni sur appareil** (0.1.0 et 0.2.0 
 
 ## Pièges connus et règles
 
-- Codemagic refuse le nom de groupe `app_store` : utiliser `app_store_2`.
+- Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
 - Dépôt sur GitHub par glisser-déposer : environ 100 fichiers maximum par envoi ; les fichiers `.gitignore` et `.gitattributes` peuvent être masqués dans l'Explorateur Windows.
 - Le compteur `safetyInterventions` doit rester à 0 : une valeur positive signale un défaut du modèle de conduite (chevauchement ou franchissement de ligne d'arrêt corrigé de force).
 - Dans le moteur, ne jamais parcourir un `Set` ou un `Dictionary` d'une façon qui influence la simulation (ordre aléatoire d'un lancement à l'autre) : trier d'abord.

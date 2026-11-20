@@ -11,7 +11,7 @@ C'est la même démarche que pour Bobine. Seuls changent le nom, l'identifiant e
 | SKU (App Store Connect) | `trafficsimulation` |
 | Dépôt GitHub | `soulielapro/traffic-simulation` (privé) |
 | Workflow Codemagic | TestFlight (iOS) |
-| Groupe de variables Codemagic | `app_store_2` |
+| Groupe de variables Codemagic | `app_store_3` |
 
 ---
 
@@ -56,7 +56,7 @@ Si le dépôt `traffic-simulation` n'existe pas encore : sur https://github.com,
 
 Codemagic range les variables par application : celles de Bobine ne sont pas visibles depuis Traffic Simulation. Tu peux réutiliser la même clé d'équipe, avec les mêmes quatre valeurs.
 
-Dans Codemagic, ouvre l'application traffic-simulation, puis l'onglet **Environment variables**. Ajoute les quatre variables ci-dessous, une par une. Pour chacune, saisis le nom exactement comme indiqué, colle la valeur, tape `app_store_2` dans le champ du groupe (la première fois, cela crée le groupe), coche **Secret**, puis clique sur **Add**.
+Dans Codemagic, ouvre l'application traffic-simulation, puis l'onglet **Environment variables**. Ajoute les quatre variables ci-dessous, une par une. Pour chacune, saisis le nom exactement comme indiqué, colle la valeur, tape `app_store_3` dans le champ du groupe (la première fois, cela crée le groupe), coche **Secret**, puis clique sur **Add**.
 
 | Nom de la variable | Valeur | Où la trouver |
 |---|---|---|
@@ -67,7 +67,7 @@ Dans Codemagic, ouvre l'application traffic-simulation, puis l'onglet **Environm
 
 Une valeur marquée Secret n'est plus jamais affichée, ni dans Codemagic ni dans les journaux. C'est pour cela qu'il faut repartir du fichier `.p8` lui-même : Codemagic ne permet pas de relire celui que tu as saisi pour Bobine.
 
-Le groupe s'appelle `app_store_2`, comme pour Bobine et SynoPlayer, car Codemagic avait refusé le nom `app_store`. Si tu choisis un autre nom, remplace-le aussi dans la section `groups` de `codemagic.yaml`.
+Le groupe s'appelle `app_store_3` : Codemagic refuse les noms `app_store` et `app_store_2`, déjà pris par les autres applis. Si tu choisis un autre nom, remplace-le aussi dans la section `groups` de `codemagic.yaml`.
 
 ## 5. Lancer le premier build
 
@@ -93,7 +93,7 @@ Clique sur l'étape en rouge pour ouvrir son journal. Les messages qui commencen
 
 | Message dans le journal | Cause probable | Solution |
 |---|---|---|
-| `variable … is missing from the app_store_2 group` | variable absente, mal nommée, ou rangée dans un autre groupe | vérifier le nom exact et le groupe dans **Environment variables** |
+| `variable … is missing from the app_store_3 group` | variable absente, mal nommée, ou rangée dans un autre groupe | vérifier le nom exact et le groupe dans **Environment variables** |
 | `APP_STORE_CONNECT_KEY_P8 is not a readable private key` | contenu du `.p8` incomplet | recoller tout le fichier, lignes `BEGIN` et `END` comprises |
 | `error:` suivi d'un nom de fichier `.swift` pendant les tests | erreur de compilation du moteur | m'envoyer les lignes qui contiennent `error:` |
 | `Test run with … tests failed` ou une ligne `✘` | un test du moteur échoue | m'envoyer le passage du journal qui nomme le test et la valeur obtenue |
