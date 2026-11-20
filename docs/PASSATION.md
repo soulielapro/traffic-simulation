@@ -199,6 +199,7 @@ Non vérifiée sur Codemagic au moment de la livraison. Placement des maisons, d
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
 - Dépôt sur GitHub par glisser-déposer : environ 100 fichiers maximum par envoi ; les fichiers `.gitignore` et `.gitattributes` peuvent être masqués dans l'Explorateur Windows.
+- Un fichier qui utilise `JSONEncoder`, `JSONDecoder`, `Date` ou `FileManager` doit faire `import Foundation` lui-même (tests compris) : l'import de `TrafficEngine` ou `GameCore` ne suffit pas (erreur « cannot find 'JSONEncoder' in scope » en 0.5.2).
 - Le compteur `safetyInterventions` doit rester à 0 : une valeur positive signale un défaut du modèle de conduite (chevauchement ou franchissement de ligne d'arrêt corrigé de force).
 - Dans le moteur, ne jamais parcourir un `Set` ou un `Dictionary` d'une façon qui influence la simulation (ordre aléatoire d'un lancement à l'autre) : trier d'abord.
 - À chaque livraison : incrémenter `MARKETING_VERSION`, donner la liste exacte des fichiers et le message de commit, indiquer quoi vérifier dans Codemagic et sur l'appareil.

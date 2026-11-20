@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import TrafficEngine
 @testable import GameCore
