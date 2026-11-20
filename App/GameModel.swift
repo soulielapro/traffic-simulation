@@ -541,7 +541,8 @@ final class GameModel {
 
     var vehicleCount: Int { snapshot?.vehicles.count ?? 0 }
     /// Demands not yet served, all destinations together.
-    var pinsTotal: Int { destinationStatuses.reduce(0) { $0 + $1.pins } }
+    /// Demands waiting for a car, on the whole map (those with a car on its way are not counted).
+    var pinsWaiting: Int { destinationStatuses.reduce(0) { $0 + $1.waiting } }
     /// True while a destination overflows (its countdown is running).
     var isOverflowing: Bool { destinationStatuses.contains { $0.overflowProgress != nil } }
 

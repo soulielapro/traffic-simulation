@@ -221,13 +221,13 @@ struct GameView: View {
                 Label("\(model.score)", systemImage: "star.fill")
                 Label("\(model.stock)", systemImage: "road.lanes")
                 Label("\(model.vehicleCount)", systemImage: "car.fill")
-                Label("\(model.pinsTotal)", systemImage: "mappin")
+                Label("\(model.pinsWaiting)", systemImage: "mappin")
                     .foregroundStyle(model.isOverflowing ? Color.red : Color.primary)
             }
             .font(.callout.monospacedDigit())
             .labelStyle(.titleAndIcon)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Semaine \(model.week), jour \(model.dayOfWeek), \(model.score) livraisons, \(model.stock) tronçons restants, \(model.vehicleCount) voitures, \(model.pinsTotal) demandes en attente")
+            .accessibilityLabel("Semaine \(model.week), jour \(model.dayOfWeek), \(model.score) livraisons, \(model.stock) tronçons restants, \(model.vehicleCount) voitures, \(model.pinsWaiting) demandes en attente")
         }
         .padding(.horizontal)
         .padding(.vertical, 10)

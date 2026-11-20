@@ -281,7 +281,7 @@ struct GameCanvas: View {
                 let cell = destination.point
                 MapPieces.destination(context, cell: cellRect(cell, 0, 0, 1, 1), colors: colors)
                 let middle = center(cell)
-                MapPieces.pins(context, center: middle, side: side, count: status.pins, slots: overflowPins, colors: colors)
+                MapPieces.pins(context, center: middle, side: side, waiting: status.waiting, onTheWay: status.onTheWay, slots: overflowPins, colors: colors)
                 if let progress = status.overflowProgress {
                     MapPieces.overflowArc(context, center: middle, side: side, progress: progress, pulse: 0.65 + 0.35 * sin(time * 6))
                 }

@@ -459,6 +459,24 @@ struct BalanceTests {
         }
     }
 
+    @Test("A car on its way serves its demand: it does not make the destination overflow")
+    func carsOnTheWayDoNotOverflow() {
+        // One house, two cars, about one demand every two minutes, and the countdown starts
+        // from a single demand and lasts 3 s. Each car drives for about 40 s: if its demand still
+        // counted, the game would be lost on the first trip.
+        let rules = GameRules(startingStock: 20, pinsPerMinutePerHouse: 0.5, overflowPins: 1, overflowDelay: 3, spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 2)
+        #expect(session.build(session.plan(cells: straight(1, 1, 10))) == 9)
+        var sawCarOnTheWay = false
+        for _ in 0..<400 {
+            session.advance(by: 1)
+            if session.destinationStatuses[0].onTheWay > 0 { sawCarOnTheWay = true }
+        }
+        #expect(sawCarOnTheWay)
+        #expect(session.phase == .playing)
+        #expect(session.score >= 2)
+    }
+
     @Test("Houses without a road add no demand beyond the minimum")
     func unconnectedHousesAddNoDemand() {
         let map = GameMap(

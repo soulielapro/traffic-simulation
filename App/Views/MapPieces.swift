@@ -133,21 +133,40 @@ enum MapPieces {
         context.stroke(buildingShape, with: .color(colors.dark), lineWidth: max(0.6, side * 0.02))
     }
 
-    /// The waiting demands of a destination, as pins on a ring around it.
-    /// - Parameters:
-    ///   - count: pins to draw.
-    ///   - slots: places on the ring (the number of pins at which the destination overflows).
-    static func pins(_ context: GraphicsContext, center: CGPoint, side: Double, count: Int, slots: Int, colors: GameStyle.Shades) {
-        let slots = max(slots, 1)
+    /// The demands of a destination, as pins on a ring around it: full pins for the demands
+    /// waiting for a car (they count towards the overflow), then hollow pins for those with a
+    /// car on its way.
+    /// - Parameter slots: places on the ring (the number of waiting pins at which the
+    ///   destination overflows); the ring gets more places when there are more pins, up to 16.
+    static func pins(
+        _ context: GraphicsContext,
+        center: CGPoint,
+        side: Double,
+        waiting: Int,
+        onTheWay: Int,
+        slots: Int,
+        colors: GameStyle.Shades
+    ) {
+        let waiting = max(waiting, 0)
+        let onTheWay = max(onTheWay, 0)
+        let places = min(max(slots, waiting + onTheWay, 1), 16)
         let ring = side * 0.7
-        for index in 0..<min(max(count, 0), slots) {
-            let angle = -Double.pi / 2 + Double(index) / Double(slots) * 2 * Double.pi
-            pin(context, x: Double(center.x) + cos(angle) * ring, y: Double(center.y) + sin(angle) * ring, side: side, colors: colors)
+        for index in 0..<min(waiting + onTheWay, places) {
+            let angle = -Double.pi / 2 + Double(index) / Double(places) * 2 * Double.pi
+            pin(
+                context,
+                x: Double(center.x) + cos(angle) * ring,
+                y: Double(center.y) + sin(angle) * ring,
+                side: side,
+                colors: colors,
+                filled: index < waiting
+            )
         }
     }
 
-    /// One pin, its tip at (`x`, `y`) roughly.
-    static func pin(_ context: GraphicsContext, x: Double, y: Double, side: Double, colors: GameStyle.Shades) {
+    /// One pin, its tip at (`x`, `y`) roughly: full for a demand waiting for a car, hollow
+    /// (white with a coloured outline) for a demand with a car on its way.
+    static func pin(_ context: GraphicsContext, x: Double, y: Double, side: Double, colors: GameStyle.Shades, filled: Bool = true) {
         let pinRadius = max(2, side * 0.085)
         context.fill(Path(ellipseIn: CGRect(x: x - pinRadius * 0.6, y: y + pinRadius * 0.7, width: pinRadius * 1.2, height: pinRadius * 0.45)), with: .color(.black.opacity(0.25)))
         var marker = disc(x, y - pinRadius * 0.4, pinRadius)
@@ -157,9 +176,15 @@ enum MapPieces {
             CGPoint(x: x + pinRadius * 0.75, y: y - pinRadius * 0.1),
         ])
         marker.closeSubpath()
-        context.fill(marker, with: .color(colors.base))
-        context.stroke(marker, with: .color(colors.dark), lineWidth: max(0.5, pinRadius * 0.15))
-        context.fill(disc(x, y - pinRadius * 0.4, pinRadius * 0.42), with: .color(.white))
+        if filled {
+            context.fill(marker, with: .color(colors.base))
+            context.stroke(marker, with: .color(colors.dark), lineWidth: max(0.5, pinRadius * 0.15))
+            context.fill(disc(x, y - pinRadius * 0.4, pinRadius * 0.42), with: .color(.white))
+        } else {
+            context.fill(marker, with: .color(.white.opacity(0.9)))
+            context.stroke(marker, with: .color(colors.base), lineWidth: max(0.8, pinRadius * 0.28))
+            context.fill(disc(x, y - pinRadius * 0.4, pinRadius * 0.3), with: .color(colors.base))
+        }
     }
 
     /// The red ring of an overflowing destination: it closes as the countdown runs out.

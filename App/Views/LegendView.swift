@@ -97,10 +97,10 @@ enum LegendPicture: Sendable {
             MapPieces.destination(context, cell: layout.cell(0.2, 0.2), colors: Self.blue)
         case .pins:
             MapPieces.destination(context, cell: layout.cell(0.8, 0.8), colors: Self.blue)
-            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, count: 4, slots: 8, colors: Self.blue)
+            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, waiting: 3, onTheWay: 3, slots: 8, colors: Self.blue)
         case .overflow:
             MapPieces.destination(context, cell: layout.cell(0.8, 0.8), colors: Self.orange)
-            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, count: 8, slots: 8, colors: Self.orange)
+            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, waiting: 8, onTheWay: 0, slots: 8, colors: Self.orange)
             MapPieces.overflowArc(context, center: layout.point(1.3, 1.3), side: side, progress: 0.62, pulse: 1)
         case .waitingHouse:
             MapPieces.house(context, cell: layout.cell(0.2, 0.2), colors: Self.blue, waiting: 3)
@@ -163,12 +163,12 @@ enum LegendPicture: Sendable {
             paths.streets = layout.line((0.7, 0.9), (3.7, 0.9))
             MapPieces.roads(context, paths, side: side)
             MapPieces.destination(context, cell: layout.cell(3.2, 0.4), colors: Self.blue)
-            MapPieces.pins(context, center: layout.point(3.7, 0.9), side: side, count: 2, slots: 8, colors: Self.blue)
+            MapPieces.pins(context, center: layout.point(3.7, 0.9), side: side, waiting: 1, onTheWay: 1, slots: 8, colors: Self.blue)
             MapPieces.house(context, cell: layout.cell(0.2, 0.4), colors: Self.blue, waiting: 0)
             MapPieces.car(context, center: layout.point(2.1, 0.9 + Self.laneShift), heading: 0, length: carLength, color: GameStyle.building(BuildingColorIndex.blue))
         case .tutorialDemand:
             MapPieces.destination(context, cell: layout.cell(0.8, 0.8), colors: Self.orange)
-            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, count: 8, slots: 8, colors: Self.orange)
+            MapPieces.pins(context, center: layout.point(1.3, 1.3), side: side, waiting: 8, onTheWay: 0, slots: 8, colors: Self.orange)
             MapPieces.overflowArc(context, center: layout.point(1.3, 1.3), side: side, progress: 0.62, pulse: 1)
             MapPieces.house(context, cell: layout.cell(3, 0.8), colors: Self.orange, waiting: 2)
         case .tutorialDraw:
@@ -283,8 +283,8 @@ struct LegendView: View {
                     row(.destination, "Destination", "Les voitures de sa couleur viennent s'y garer. Une seule route peut la desservir aussi.")
                 }
                 Section("Demandes") {
-                    row(.pins, "Pins", "Chaque pin est une voiture attendue par la destination. Il disparaît quand une voiture arrive : c'est une livraison, qui rapporte un point.")
-                    row(.overflow, "Anneau rouge", "Dès \(GameRules().overflowPins) pins, un compte à rebours démarre (60 s en Normal, 90 s en Détendu, 45 s en Difficile) et l'anneau se referme. S'il se ferme complètement, la partie est perdue.")
+                    row(.pins, "Pins", "Pin plein : une demande qui attend qu'une voiture parte. Pin creux : une voiture est en route. Il disparaît quand elle arrive : c'est une livraison, qui rapporte un point.")
+                    row(.overflow, "Anneau rouge", "Dès \(GameRules().overflowPins) pins pleins (les pins creux ne comptent pas), un compte à rebours démarre (60 s en Normal, 90 s en Détendu, 45 s en Difficile) et l'anneau se referme. S'il se ferme complètement, la partie est perdue.")
                     row(.waitingHouse, "Points rouges", "Des voitures veulent partir mais ne peuvent pas : pas de route, aucune destination atteignable, ou route saturée.")
                 }
                 Section("Routes") {
@@ -308,7 +308,7 @@ struct LegendView: View {
                     symbolRow("star.fill", "Score", "Nombre de livraisons.")
                     symbolRow("road.lanes", "Tronçons", "Routes encore disponibles. Tu en reçois chaque jour et chaque semaine.")
                     symbolRow("car.fill", "Voitures", "Voitures sur la carte.")
-                    symbolRow("mappin", "Pins", "Demandes en attente sur toute la carte, en rouge quand une destination déborde.")
+                    symbolRow("mappin", "Pins", "Demandes qui attendent une voiture (pins pleins) sur toute la carte, en rouge quand une destination déborde.")
                 }
                 Section("Gestes") {
                     symbolRow("hand.draw", "Construire", "Glisse le doigt de case en case pour tracer une route.")

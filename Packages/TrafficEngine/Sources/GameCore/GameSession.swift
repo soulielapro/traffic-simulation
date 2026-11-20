@@ -54,8 +54,14 @@ public struct GameRules: Sendable, Equatable, Codable {
     /// Houses counted for the demand even when fewer are connected (at most the houses of the
     /// colour): a destination asks for visits from the start.
     public var minimumDemandHouses: Int
+    /// Growth of the demand per house, each day (0.04: +4 % a day)...
     public var demandGrowthPerDay: Double
-    /// From this many demands not yet served, a destination overflows and its countdown runs.
+    /// ...up to this factor (1.5: +50 %, reached on day 13 with the defaults). Bounded so that
+    /// two cars per house can keep up when the roads are short and fluid: the game is then lost
+    /// to traffic jams, not to arithmetic.
+    public var maximumDemandGrowth: Double
+    /// From this many demands still waiting for a car, a destination overflows and its
+    /// countdown runs. Demands with a car on its way do not count.
     public var overflowPins: Int
     /// Seconds a destination may overflow before the game is lost.
     public var overflowDelay: Double
@@ -77,7 +83,8 @@ public struct GameRules: Sendable, Equatable, Codable {
         carsPerHouse: Int = 2,
         pinsPerMinutePerHouse: Double = 0.6,
         minimumDemandHouses: Int = 2,
-        demandGrowthPerDay: Double = 0.12,
+        demandGrowthPerDay: Double = 0.04,
+        maximumDemandGrowth: Double = 1.5,
         overflowPins: Int = 8,
         overflowDelay: Double = 60,
         parkingTime: Double = 4,
@@ -94,6 +101,7 @@ public struct GameRules: Sendable, Equatable, Codable {
         self.pinsPerMinutePerHouse = pinsPerMinutePerHouse
         self.minimumDemandHouses = minimumDemandHouses
         self.demandGrowthPerDay = demandGrowthPerDay
+        self.maximumDemandGrowth = maximumDemandGrowth
         self.overflowPins = overflowPins
         self.overflowDelay = overflowDelay
         self.parkingTime = parkingTime
@@ -106,8 +114,12 @@ public struct GameRules: Sendable, Equatable, Codable {
 /// State of a destination, for the screen.
 public struct DestinationStatus: Sendable, Equatable {
     public let destination: Destination
-    /// Demands not yet served (waiting for a car, or with a car on its way).
-    public let pins: Int
+    /// Demands waiting for a car (they count towards the overflow).
+    public let waiting: Int
+    /// Demands with a car on its way.
+    public let onTheWay: Int
+    /// Demands not yet served: waiting, or with a car on its way.
+    public var pins: Int { waiting + onTheWay }
     /// How far the overflow countdown has run, from 0 to 1; nil when it is not running.
     public let overflowProgress: Double?
 }
@@ -446,7 +458,7 @@ public final class GameSession {
             if let since = state.overflowSince {
                 progress = min(1, (time - since) / max(rules.overflowDelay, 0.001))
             }
-            return DestinationStatus(destination: state.destination, pins: state.unassigned + state.enRoute, overflowProgress: progress)
+            return DestinationStatus(destination: state.destination, waiting: state.unassigned, onTheWay: state.enRoute, overflowProgress: progress)
         }
     }
 
@@ -509,7 +521,7 @@ public final class GameSession {
     }
 
     private func createPins() {
-        let growth = 1 + rules.demandGrowthPerDay * Double(day - 1)
+        let growth = min(1 + rules.demandGrowthPerDay * Double(day - 1), max(rules.maximumDemandGrowth, 1))
         for index in destinationStates.indices {
             let color = destinationStates[index].destination.color
             let houses = houseStates.filter { $0.house.color == color }.count
@@ -554,8 +566,10 @@ public final class GameSession {
 
     private func checkOverflow() {
         for index in destinationStates.indices {
-            let pins = destinationStates[index].unassigned + destinationStates[index].enRoute
-            if pins >= rules.overflowPins {
+            // Only the demands still waiting for a car: a car on its way is the demand being
+            // served. A destination overflows when cars do not leave fast enough (houses too
+            // few or too far, or cars stuck in traffic and not back home).
+            if destinationStates[index].unassigned >= rules.overflowPins {
                 if destinationStates[index].overflowSince == nil {
                     destinationStates[index].overflowSince = time
                 }

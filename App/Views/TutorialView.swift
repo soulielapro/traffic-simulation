@@ -25,7 +25,7 @@ struct TutorialPage: Sendable {
         ),
         TutorialPage(
             title: "Surveille les pins",
-            text: "Chaque pin est une voiture attendue. À 8 pins, un anneau rouge se referme : si une destination attend trop longtemps, la partie est perdue. Les points rouges au-dessus d'une maison signalent des voitures bloquées.",
+            text: "Chaque pin plein est une demande qui attend une voiture ; il devient creux quand une voiture part. À 8 pins pleins, un anneau rouge se referme : relie plus de maisons ou dégage les bouchons avant qu'il ne se ferme. Les points rouges au-dessus d'une maison signalent des voitures bloquées.",
             picture: .tutorialDemand,
             symbol: "mappin"
         ),

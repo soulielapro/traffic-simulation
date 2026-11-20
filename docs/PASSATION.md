@@ -53,7 +53,7 @@ traffic-simulation/
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
 │   │   ├── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score, rejeu
 │   │   └── GameRecord.swift      # partie sauvegardée : graine, règles, actions numérotées par pas
-│   └── Tests/                    # 66 tests Swift Testing en 16 suites (moteur et jeu)
+│   └── Tests/                    # 67 tests Swift Testing en 16 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -90,8 +90,8 @@ Réglages dans `GameRules` (valeurs par défaut ci-dessous).
 
 - **Temps** : une journée dure 120 s simulées (2 min à ×1). Le titre affiche la semaine et le jour.
 - **Départ** : carte sans bâtiment, puis une destination bleue et deux maisons bleues. Une nouvelle couleur (destination et deux maisons) arrive au début des jours 2, 4 et 7 (4 couleurs au maximum). Une maison supplémentaire apparaît environ toutes les 45 s, pour la couleur qui en a le moins, jamais sur une route ni dans l'eau. Depuis la 0.5.2, elle se place à 2 à 5 cases de sa destination, au plus près des routes qui y mènent (voir « Équilibrage (0.5.2) »).
-- **Demandes** : chaque destination reçoit des demandes (pins) au rythme de 0,6 par minute et par maison de sa couleur reliée à elle (au moins 2 maisons comptées depuis la 0.5.2), +12 % par jour, la première 20 s après son apparition. Pour chaque demande, une voiture part de la maison la plus proche de la même couleur qui a encore une voiture chez elle (2 par maison) et une route jusqu'à la destination. Arrivée, elle marque 1 point, reste garée 4 s, puis rentre.
-- **Défaite** : dès 8 demandes non servies (en attente ou voiture en route), le compte à rebours de la destination démarre (anneau rouge). S'il atteint 60 s, la partie est perdue. Il repart de zéro si la destination redescend sous 8.
+- **Demandes** : chaque destination reçoit des demandes (pins) au rythme de 0,6 par minute et par maison de sa couleur reliée à elle (au moins 2 maisons comptées depuis la 0.5.2), +4 % par jour plafonné à +50 % depuis la 0.5.4 (+12 % sans plafond avant), la première 20 s après son apparition. Pour chaque demande, une voiture part de la maison la plus proche de la même couleur qui a encore une voiture chez elle (2 par maison) et une route jusqu'à la destination. Arrivée, elle marque 1 point, reste garée 4 s, puis rentre.
+- **Défaite** : dès 8 demandes qui attendent une voiture (depuis la 0.5.4 ; avant, les voitures en route comptaient aussi), le compte à rebours de la destination démarre (anneau rouge). S'il atteint 60 s, la partie est perdue. Il repart de zéro si la destination redescend sous 8.
 - **Stock** : 35 tronçons au départ, +6 chaque nouveau jour, +20 au début de chaque semaine (30 et +5 avant la 0.5.2).
 - **Record** : meilleur score gardé dans `UserDefaults` (clé `bestScore`), d'où la déclaration UserDefaults (raison CA92.1) dans le privacy manifest.
 - Le menu Trafic de la 0.2.0 a disparu : le trafic vient maintenant des demandes.
@@ -144,6 +144,21 @@ Constat de Laurent sur iPad (0.5.0/0.5.1) : partie perdue vers les jours 4-5 fau
 - **Sauvegarde** : `GameRecord.currentFormat` passe à 2. Une partie en cours sauvegardée par une version antérieure est ignorée (elle ne se rejouerait plus à l'identique).
 - **Lacs** : les disques qui composent un lac sont fusionnés (`Path.normalized(eoFill: false)`, iOS 17+) ; le liseré blanc du rivage ne dessine plus un cercle autour de chaque disque.
 - Semaine et jour ajoutés dans la barre du bas (le titre n'est pas visible sous la barre d'onglets de l'iPad).
+
+## Demande et débordement (0.5.4)
+
+Constat de Laurent : vers le milieu de la semaine 2, une destination déborde alors que tout est relié, sans bouchon, avec une dizaine de maisons par couleur. Simulation Python d'une destination sans aucun encombrement (maisons à 2-5 cases, trajet aller ≈ 14 s + distance à 8 m/s, 100 parties) :
+
+| Règles | Parties perdues | Jour médian de la défaite |
+|---|---|---|
+| 0.5.3 : voitures en route comptées, +12 %/jour | 100/100 | 12 |
+| Seulement les demandes en attente, +12 %/jour | 100/100 | 16 |
+| 0.5.4 : seulement les demandes en attente, +4 %/jour plafonné à +50 % | 0/100 | jamais (sans bouchon) |
+
+- Deux défauts : (1) une voiture en route gardait son pin dans le décompte, donc à forte demande les seules voitures en route dépassaient 8 ; (2) la demande par maison croissait sans limite (×2,3 au jour 12) alors qu'une maison n'a que 2 voitures : la défaite était arithmétique, quel que soit le réseau.
+- `checkOverflow` ne compte plus que `unassigned`. `GameRules.maximumDemandGrowth` (1,5) plafonne la croissance ; `demandGrowthPerDay` passe à 0,04. Avec 0,6 × 1,5 = 0,9 demande par minute et par maison, deux voitures suffisent tant que le tour complet reste sous environ 130 s : on perd quand les voitures ne reviennent pas (bouchons, maisons trop loin, trop peu de maisons reliées).
+- `DestinationStatus` : `waiting` et `onTheWay` (`pins` devient leur somme calculée). Dessin : pin plein pour une demande en attente, pin creux (blanc à contour coloré) pour une voiture en route ; l'anneau de pins s'agrandit jusqu'à 16 places. Barre du bas : demandes en attente seulement. Légende et tutoriel mis à jour.
+- `GameRecord.currentFormat` passe à 3 (partie en cours d'une version antérieure ignorée). Test ajouté : « A car on its way serves its demand ».
 
 ## État des versions
 
@@ -198,6 +213,10 @@ Non vérifiée sur Codemagic au moment de la livraison. Placement des maisons, d
 ### 0.5.3 (20 novembre 2026) : couleur des voitures au retour
 
 La 0.5.2 (avec `import Foundation` dans les tests) a été compilée et installée. Correctif : une voiture qui rentre chez elle roule vers une maison, absente de la table des couleurs ; elle était donc dessinée en bleu (couleur par défaut), d'où l'impression que des voitures bleues desservaient des bâtiments orange. `GameSession.color(ofBuildingNode:)` donne aussi la couleur des maisons ; `GameModel.buildingColors()` couvre destinations et maisons. Test « Cars take the colour of their destination » complété.
+
+### 0.5.4 (20 novembre 2026) : demande et débordement
+
+La 0.5.3 a été installée. Débordement sur les seules demandes en attente, croissance de la demande plafonnée, pins pleins et creux. 67 tests en 16 suites. Non vérifiée sur Codemagic au moment de la livraison.
 
 ## Pièges connus et règles
 
