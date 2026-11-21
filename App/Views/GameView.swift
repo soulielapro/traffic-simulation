@@ -24,10 +24,9 @@ struct GameView: View {
                 GameCanvas(
                     map: model.map,
                     decor: model.decor,
-                    roads: model.roads,
-                    roadStyles: model.roadStyles,
-                    geometry: model.geometry,
+                    roads: model.roadGeometry,
                     draft: model.draft,
+                    motorwayDraft: model.motorwayDraft,
                     snapshot: model.snapshot,
                     camera: model.camera,
                     colorByDestination: model.colorByDestination,
@@ -71,6 +70,12 @@ struct GameView: View {
                 }
             }
             .background(GameStyle.background)
+            .overlay(alignment: .topTrailing) {
+                scoreBadge
+            }
+            .overlay(alignment: .trailing) {
+                toolRail
+            }
             .safeAreaInset(edge: .bottom) {
                 bottomPanel
             }
@@ -189,49 +194,89 @@ struct GameView: View {
         resumeAfterHelp()
     }
 
-    private var bottomPanel: some View {
+    /// Score, demands waiting and the week clock, at the top right of the map.
+    private var scoreBadge: some View {
+        HStack(spacing: 12) {
+            Label("\(model.score)", systemImage: "star.fill")
+            Label("\(model.pinsWaiting)", systemImage: "mappin")
+                .foregroundStyle(model.isOverflowing ? Color.red : Color.primary)
+            WeekClock(progress: model.weekProgress, dayOfWeek: model.dayOfWeek, week: model.week)
+        }
+        .font(.callout.monospacedDigit().bold())
+        .labelStyle(.titleAndIcon)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: Capsule())
+        .padding(10)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(model.score) livraisons, \(model.pinsWaiting) demandes en attente, semaine \(model.week), jour \(model.dayOfWeek)")
+    }
+
+    /// The four tools, one above the other on the right of the map.
+    private var toolRail: some View {
         VStack(spacing: 8) {
+            ForEach(MapTool.allCases) { tool in
+                Button {
+                    model.select(tool)
+                } label: {
+                    Image(systemName: tool.symbol)
+                        .font(.title3)
+                        .frame(width: 46, height: 46)
+                        .foregroundStyle(model.tool == tool ? Color.white : Color.primary)
+                        .background(model.tool == tool ? Color.accentColor : Color.clear, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tool.title)
+                .accessibilityAddTraits(model.tool == tool ? .isSelected : [])
+            }
+        }
+        .padding(6)
+        .background(.regularMaterial, in: Capsule())
+        .padding(.trailing, 10)
+    }
+
+    /// What the stroke would build or a hint, then the tiles of everything the player owns.
+    private var bottomPanel: some View {
+        VStack(spacing: 6) {
             if let text = model.draftText {
                 Text(text)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            } else if let hint {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            Picker("Outil", selection: $model.tool) {
-                ForEach(MapTool.allCases) { tool in
-                    Text(tool.title).tag(tool)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(InventoryItem.allCases) { item in
+                        InventoryTile(item: item, count: model.count(of: item), isSelected: model.isSelected(item)) {
+                            model.select(item)
+                        }
+                    }
                 }
+                .padding(.horizontal)
+                .padding(.top, 8)
             }
-            .pickerStyle(.segmented)
-            if model.tool == .build && model.inventory.motorwayTiles > 0 {
-                Toggle("Autoroute (\(model.inventory.motorwayTiles) tronçons)", isOn: $model.buildsMotorway)
-                    .font(.subheadline)
-            }
-            if model.tool == .equip {
-                Text("Touche un carrefour (trois routes ou plus) pour l'équiper.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if !inventoryText.isEmpty {
-                Text(inventoryText)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 14) {
-                Label("S\(model.week) · J\(model.dayOfWeek)", systemImage: "calendar")
-                Label("\(model.score)", systemImage: "star.fill")
-                Label("\(model.stock)", systemImage: "road.lanes")
-                Label("\(model.vehicleCount)", systemImage: "car.fill")
-                Label("\(model.pinsWaiting)", systemImage: "mappin")
-                    .foregroundStyle(model.isOverflowing ? Color.red : Color.primary)
-            }
-            .font(.callout.monospacedDigit())
-            .labelStyle(.titleAndIcon)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Semaine \(model.week), jour \(model.dayOfWeek), \(model.score) livraisons, \(model.stock) tronçons restants, \(model.vehicleCount) voitures, \(model.pinsWaiting) demandes en attente")
         }
-        .padding(.horizontal)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// A short help line for the current tool.
+    private var hint: String? {
+        switch model.tool {
+        case .build where model.buildsMotorway:
+            return "Autoroute : glisse d'une case à une autre, de 3 à 10 cases plus loin ; courbe le geste pour la courber."
+        case .equip:
+            return "Touche un carrefour (trois routes ou plus) pour l'équiper."
+        case .erase:
+            return "Glisse sur une route pour l'effacer."
+        default:
+            return nil
+        }
     }
 
     private var gameOverCard: some View {
@@ -247,7 +292,7 @@ struct GameView: View {
             Text(recordText)
                 .font(.headline)
                 .foregroundStyle(model.isNewBest ? Color.orange : Color.secondary)
-            Text("Semaine \(model.week), jour \(model.dayOfWeek) · carte n° \(model.seed)")
+            Text("Semaine \(model.week), jour \(model.dayOfWeek) · \(model.map.kind.title), carte n° \(model.seed)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {
@@ -286,7 +331,7 @@ struct GameView: View {
         VStack(spacing: 14) {
             Text("Semaine \(model.week)")
                 .font(.title2.bold())
-            Text("Tu reçois \(GameRules().weeklyStock) tronçons. Choisis aussi une récompense :")
+            Text("La carte s'agrandit et tu reçois \(GameRules().weeklyStock) tronçons. Choisis aussi une récompense :")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -314,18 +359,6 @@ struct GameView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .shadow(radius: 12)
         .padding()
-    }
-
-    /// Equipment owned, apart from the street tiles shown below.
-    private var inventoryText: String {
-        let inventory = model.inventory
-        var parts: [String] = []
-        if inventory.motorwayTiles > 0 { parts.append("autoroute \(inventory.motorwayTiles)") }
-        if inventory.bridges > 0 { parts.append("ponts \(inventory.bridges)") }
-        if inventory.tunnels > 0 { parts.append("tunnels \(inventory.tunnels)") }
-        if inventory.roundabouts > 0 { parts.append("giratoires \(inventory.roundabouts)") }
-        if inventory.trafficLights > 0 { parts.append("feux \(inventory.trafficLights)") }
-        return parts.isEmpty ? "" : "En stock : " + parts.joined(separator: " · ")
     }
 
     private var equipMessage: String {
@@ -371,5 +404,79 @@ struct GameView: View {
         } label: {
             Label("Réglages", systemImage: "slider.horizontal.3")
         }
+    }
+}
+
+/// A tile of the bottom bar: the piece of map, the number owned, the name. Tapping it chooses
+/// that way of building or equipping.
+struct InventoryTile: View {
+    let item: InventoryItem
+    let count: Int
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                MapPictureView(picture: item.picture)
+                    .frame(width: 58, height: 40)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 3)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        Text("\(count)")
+                            .font(.caption2.bold().monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(count > 0 ? Color.accentColor : Color.gray, in: Capsule())
+                            .offset(x: 8, y: -8)
+                    }
+                Text(item.title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .opacity(count > 0 ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.title) : \(count)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The week as a clock: an arc that fills up day after day until the next reward, the day of
+/// the week in the middle and the week number below it.
+struct WeekClock: View {
+    let progress: Double
+    let dayOfWeek: Int
+    let week: Int
+
+    private static let days = ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"]
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.secondary.opacity(0.25), lineWidth: 4)
+            Circle()
+                .trim(from: 0, to: min(max(progress, 0), 1))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            ForEach(0..<7, id: \.self) { index in
+                Capsule()
+                    .fill(Color.secondary.opacity(0.6))
+                    .frame(width: 1.5, height: 4)
+                    .offset(y: -19)
+                    .rotationEffect(.degrees(Double(index) / 7 * 360))
+            }
+            VStack(spacing: -1) {
+                Text(Self.days[min(max(dayOfWeek, 1), 7) - 1])
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                Text("S\(week)")
+                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 42, height: 42)
     }
 }

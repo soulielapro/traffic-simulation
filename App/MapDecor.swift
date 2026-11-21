@@ -2,8 +2,8 @@ import SwiftUI
 import GameCore
 import TrafficEngine
 
-/// Scenery of a map, purely visual: grass patches, lakes with a beach, glints on the water,
-/// mountains, forests and clouds. Everything is built once per map, in metres (the units of the
+/// Scenery of a map, purely visual: grass patches, a river and lakes with a beach, glints on
+/// the water, mountains, forests and clouds. Everything is built once per map, in metres (the units of the
 /// simulation), and drawn each frame through the camera transform, which is cheap.
 /// The same seed always gives the same scenery.
 /// `@unchecked Sendable`: an immutable value once built (only `updateTrees` changes it, on the
@@ -69,8 +69,12 @@ struct MapDecor: @unchecked Sendable {
     let deepWater: Path
     let deepestWater: Path
     let glints: [Glint]
-    let rockBase: Path
-    /// Sorted from back to front.
+    /// Hills: their shadow, then three terraces, each higher one inside the previous one.
+    let hillShadow: Path
+    let hillLevels: [Path]
+    /// Trees on the low terraces of the hills.
+    let hillTrees: Path
+    /// Rocky peaks on the high cores of the large hills, sorted from back to front.
     let peaks: [Peak]
     let clouds: [Cloud]
     private let allTrees: [Tree]
@@ -83,13 +87,15 @@ struct MapDecor: @unchecked Sendable {
     static var empty: MapDecor {
         MapDecor(
             worldWidth: 1, worldHeight: 1, patches: [], tufts: Path(), fields: [], beach: Path(), water: Path(),
-            deepWater: Path(), deepestWater: Path(), glints: [], rockBase: Path(), peaks: [], clouds: [], allTrees: []
+            deepWater: Path(), deepestWater: Path(), glints: [], hillShadow: Path(), hillLevels: [Path(), Path(), Path()],
+            hillTrees: Path(), peaks: [], clouds: [], allTrees: []
         )
     }
 
     private init(
         worldWidth: Double, worldHeight: Double, patches: [Patch], tufts: Path, fields: [Field], beach: Path, water: Path,
-        deepWater: Path, deepestWater: Path, glints: [Glint], rockBase: Path, peaks: [Peak], clouds: [Cloud], allTrees: [Tree]
+        deepWater: Path, deepestWater: Path, glints: [Glint], hillShadow: Path, hillLevels: [Path], hillTrees: Path,
+        peaks: [Peak], clouds: [Cloud], allTrees: [Tree]
     ) {
         self.worldWidth = worldWidth
         self.worldHeight = worldHeight
@@ -101,7 +107,9 @@ struct MapDecor: @unchecked Sendable {
         self.deepWater = deepWater
         self.deepestWater = deepestWater
         self.glints = glints
-        self.rockBase = rockBase
+        self.hillShadow = hillShadow
+        self.hillLevels = hillLevels
+        self.hillTrees = hillTrees
         self.peaks = peaks
         self.clouds = clouds
         self.allTrees = allTrees
@@ -192,8 +200,10 @@ struct MapDecor: @unchecked Sendable {
 
         // Lakes: overlapping discs on the water cells, between neighbouring ones and in the
         // middle of each 2 x 2 block give a smooth shore; the beach is the same shape, a little
-        // wider; the water gets deeper where the lake is wide.
+        // wider; the water gets deeper where the lake is wide. The river is a band along its
+        // cells, with rounded bends, merged with the lakes.
         let waterCells = map.cells(of: .water)
+        let riverCells = Set(map.river)
         var beach = Path()
         var water = Path()
         var deepWater = Path()
@@ -202,8 +212,10 @@ struct MapDecor: @unchecked Sendable {
         // Distance of each water cell to the shore, in cells (1 next to the land).
         var shoreDistance: [GridPoint: Int] = [:]
         var frontier: [GridPoint] = []
+        // Beyond the edge of the map counts as water: the sea goes on.
         for point in waterCells {
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] where terrain(point.x + dx, point.y + dy) != .water {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] where terrain(point.x + dx, point.y + dy) != nil
+                && terrain(point.x + dx, point.y + dy) != .water {
                 shoreDistance[point] = 1
                 frontier.append(point)
                 break
@@ -231,7 +243,7 @@ struct MapDecor: @unchecked Sendable {
             func deep(_ x: Int, _ y: Int) -> Bool {
                 (shoreDistance[GridPoint(x, y)] ?? 0) >= minimum
             }
-            for point in waterCells where deep(point.x, point.y) {
+            for point in waterCells where !riverCells.contains(point) && deep(point.x, point.y) {
                 let c = center(point)
                 circle(&path, c.x, c.y, (0.75 - inset) * cell)
                 for (dx, dy) in [(1, 0), (0, 1), (1, 1), (1, -1)] where deep(point.x + dx, point.y + dy) {
@@ -246,6 +258,13 @@ struct MapDecor: @unchecked Sendable {
         lake(&water, minimum: 1, inset: 0)
         lake(&deepWater, minimum: 2, inset: 0.12)
         lake(&deepestWater, minimum: 3, inset: 0.2)
+        let riverLine = Self.riverLine(map.river, cell: cell)
+        if !riverLine.isEmpty {
+            beach.addPath(riverLine.strokedPath(StrokeStyle(lineWidth: 1.22 * cell, lineCap: .butt, lineJoin: .round)))
+            water.addPath(riverLine.strokedPath(StrokeStyle(lineWidth: 0.9 * cell, lineCap: .butt, lineJoin: .round)))
+            deepWater.addPath(riverLine.strokedPath(StrokeStyle(lineWidth: 0.5 * cell, lineCap: .butt, lineJoin: .round)))
+            deepestWater.addPath(riverLine.strokedPath(StrokeStyle(lineWidth: 0.18 * cell, lineCap: .butt, lineJoin: .round)))
+        }
         // The discs overlap: merge each shape into its outline, so that the shoreline drawn
         // around the water follows the lake instead of circling every disc (iOS 17 and later).
         beach = beach.normalized(eoFill: false)
@@ -259,20 +278,69 @@ struct MapDecor: @unchecked Sendable {
             }
         }
 
-        // Mountains: a rocky base and two or three peaks per cell.
-        var rockBase = Path()
+        // Hills: terraces that follow their outline (as the lakes do with discs), the higher
+        // ones further from the edge; trees on the slopes; rocky peaks on the cores of the large
+        // hills.
+        let hillCells = map.cells(of: .mountain)
+        var edgeDistance: [GridPoint: Int] = [:]
+        var hillFrontier: [GridPoint] = []
+        for point in hillCells {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let kind = terrain(point.x + dx, point.y + dy)
+                if kind != nil && kind != .mountain {
+                    edgeDistance[point] = 1
+                    hillFrontier.append(point)
+                    break
+                }
+            }
+        }
+        while !hillFrontier.isEmpty {
+            var next: [GridPoint] = []
+            for point in hillFrontier {
+                let distance = edgeDistance[point] ?? 1
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let neighbour = GridPoint(point.x + dx, point.y + dy)
+                    if terrain(neighbour.x, neighbour.y) == .mountain && edgeDistance[neighbour] == nil {
+                        edgeDistance[neighbour] = distance + 1
+                        next.append(neighbour)
+                    }
+                }
+            }
+            hillFrontier = next
+        }
+        func hill(_ path: inout Path, minimum: Int, inset: Double, dx: Double = 0, dy: Double = 0) {
+            func high(_ x: Int, _ y: Int) -> Bool {
+                terrain(x, y) == .mountain && (edgeDistance[GridPoint(x, y)] ?? 1) >= minimum
+            }
+            for point in hillCells where high(point.x, point.y) {
+                let c = center(point)
+                circle(&path, c.x + dx, c.y + dy, (0.72 - inset) * cell)
+                for (ex, ey) in [(1, 0), (0, 1), (1, 1), (1, -1)] where high(point.x + ex, point.y + ey) {
+                    circle(&path, c.x + dx + Double(ex) * cell / 2, c.y + dy + Double(ey) * cell / 2, (0.66 - inset) * cell)
+                }
+            }
+        }
+        var hillShadow = Path()
+        hill(&hillShadow, minimum: 1, inset: -0.08, dx: 0.08 * cell, dy: 0.14 * cell)
+        var hillLevels = [Path(), Path(), Path()]
+        hill(&hillLevels[0], minimum: 1, inset: -0.05)
+        hill(&hillLevels[1], minimum: 2, inset: 0.12)
+        hill(&hillLevels[2], minimum: 3, inset: 0.22)
+        hillShadow = hillShadow.normalized(eoFill: false)
+        hillLevels = hillLevels.map { $0.normalized(eoFill: false) }
+        var hillTrees = Path()
         var peaks: [Peak] = []
-        for point in map.cells(of: .mountain) {
+        for point in hillCells {
             let c = center(point)
-            circle(&rockBase, c.x, c.y + 0.12 * cell, 0.66 * cell)
-            let count = 2 + Int(unit() * 2)
-            for _ in 0..<count {
+            if (edgeDistance[point] ?? 1) >= 3 {
                 peaks.append(Peak(
-                    x: c.x + (unit() - 0.5) * 0.55 * cell,
-                    y: c.y + (0.15 + unit() * 0.25) * cell,
-                    width: (0.5 + unit() * 0.35) * cell,
-                    height: (0.6 + unit() * 0.4) * cell
+                    x: c.x + (unit() - 0.5) * 0.4 * cell,
+                    y: c.y + 0.25 * cell,
+                    width: (0.6 + unit() * 0.25) * cell,
+                    height: (0.65 + unit() * 0.3) * cell
                 ))
+            } else if unit() < 0.55 {
+                circle(&hillTrees, c.x + (unit() - 0.5) * 0.6 * cell, c.y + (unit() - 0.5) * 0.6 * cell, (0.1 + unit() * 0.05) * cell)
             }
         }
         peaks.sort { $0.y < $1.y }
@@ -328,11 +396,49 @@ struct MapDecor: @unchecked Sendable {
 
         var decor = MapDecor(
             worldWidth: width, worldHeight: height, patches: patches, tufts: tufts, fields: fields, beach: beach, water: water,
-            deepWater: deepWater, deepestWater: deepestWater, glints: glints, rockBase: rockBase, peaks: peaks,
-            clouds: clouds, allTrees: trees
+            deepWater: deepWater, deepestWater: deepestWater, glints: glints, hillShadow: hillShadow, hillLevels: hillLevels,
+            hillTrees: hillTrees, peaks: peaks, clouds: clouds, allTrees: trees
         )
         decor.updateTrees(roads: [], buildings: [])
         return decor
+    }
+
+    /// The centre line of the river, in metres: through the centres of its cells, a cell beyond
+    /// each edge of the map, with its bends rounded.
+    static func riverLine(_ cells: [GridPoint], cell: Double) -> Path {
+        guard cells.count >= 2 else { return Path() }
+        func centre(_ point: GridPoint) -> CGPoint {
+            CGPoint(x: (Double(point.x) + 0.5) * cell, y: (Double(point.y) + 0.5) * cell)
+        }
+        // Corners only: drop the cells in the middle of a straight stretch.
+        var points = [cells[0]]
+        for index in 1..<(cells.count - 1) {
+            let previous = cells[index - 1]
+            let current = cells[index]
+            let next = cells[index + 1]
+            if (current.x - previous.x, current.y - previous.y) != (next.x - current.x, next.y - current.y) {
+                points.append(current)
+            }
+        }
+        points.append(cells[cells.count - 1])
+        var line = points.map(centre)
+        // Beyond the edges, so that the water reaches them.
+        let first = cells[0]
+        let second = cells[1]
+        line[0] = CGPoint(x: Double(line[0].x) - Double(second.x - first.x) * cell, y: Double(line[0].y) - Double(second.y - first.y) * cell)
+        let last = cells[cells.count - 1]
+        let beforeLast = cells[cells.count - 2]
+        let end = line.count - 1
+        line[end] = CGPoint(x: Double(line[end].x) + Double(last.x - beforeLast.x) * cell, y: Double(line[end].y) + Double(last.y - beforeLast.y) * cell)
+        var path = Path()
+        path.move(to: line[0])
+        if line.count > 2 {
+            for index in 1..<(line.count - 1) {
+                path.addArc(tangent1End: line[index], tangent2End: line[index + 1], radius: 0.5 * cell)
+            }
+        }
+        path.addLine(to: line[end])
+        return path
     }
 
     /// Hides the trees under roads and buildings (call it when the network or the buildings

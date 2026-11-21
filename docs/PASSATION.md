@@ -21,7 +21,9 @@ Traffic Simulation est un jeu personnel pour iPhone et iPad, inspiré de Mini Mo
 2. **Carte du jeu et tracé des routes** (0.2.0, livré) : carte générée (lac, montagnes), tracé au doigt avec stock de tronçons, gomme, zoom et déplacement, réseau modifiable pendant la simulation, quelques maisons et destinations fixes.
 3. **La partie** (0.3.0, livré) : maisons et destinations qui apparaissent au fil des jours, demandes (pins) servies par des allers-retours, compte à rebours et défaite, score et record.
 4. **Progression** : 4a (0.4.0, livré) récompense hebdomadaire au choix, ponts, tunnels, autoroutes, pose de giratoires et de feux ; 4b (0.5.0, livré) sons, réglages, sauvegarde de la partie en cours.
-5. Ajouts : défi quotidien à graine fixe, bac à sable, éditeur de cartes, météo et travaux, statistiques, mode daltonien, retour haptique.
+5. **Refonte de la carte** (0.6.0) : carte 32 × 22 avec rivière et zone ouverte qui s'agrandit chaque semaine, destinations sur 2 × 2 cases, quartiers de maisons, 6 couleurs et destinations supplémentaires, routes plus larges aux virages arrondis, autoroutes surélevées droites ou courbes.
+6. **Lisibilité et terrain** (0.7.0) : alerte de débordement, barre d'outils à icônes et horloge de la semaine, voitures garées, numéros d'autoroute, impasses en raquette ; quatre types de carte (rivière, côte, baie, lacs), collines et tunnels qui tournent, ponts longs, quartiers plus denses.
+7. Ajouts : défi quotidien à graine fixe, bac à sable, éditeur de cartes, météo et travaux, statistiques, mode daltonien, retour haptique.
 
 ## Architecture
 
@@ -31,7 +33,8 @@ traffic-simulation/
 │   ├── TrafficSimulationApp.swift
 │   ├── GameModel.swift           # partie en cours : boucle, gestes, outils, caméra
 │   ├── BenchModel.swift          # banc d'essai : boucle, choix de l'expérience
-│   ├── NetworkGeometry.swift     # segments des voies en mètres, pour le dessin
+│   ├── NetworkGeometry.swift     # segments des voies en mètres (banc d'essai)
+│   ├── RoadGeometry.swift        # formes des routes (virages arrondis, autoroutes courbes) et position des voitures
 │   ├── MapDecor.swift            # décor de la carte (prairie, champs, lacs, montagnes, forêts, nuages)
 │   ├── SoundPlayer.swift         # effets sonores (session audio « ambient »)
 │   ├── Views/                    # GameView, GameCanvas, MapPieces, LegendView, TutorialView, SettingsView, BenchView, ControlsPanel, TrafficCanvas
@@ -49,11 +52,12 @@ traffic-simulation/
 │   │   └── Scenarios.swift       # anneau, carrefour, deux itinéraires, petite ville
 │   ├── Sources/GameCore/         # règles du jeu, sans interface
 │   │   ├── GameMap.swift         # terrain, maisons, destinations, génération par graine
-│   │   ├── RoadPlanner.swift     # cases sous le doigt, plan de construction, gomme
+│   │   ├── RoadPlanner.swift     # cases sous le doigt, plan de construction, gomme, plan d'autoroute
+│   │   ├── Motorway.swift        # autoroute surélevée : courbe de Bézier entre deux cases
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
 │   │   ├── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score, rejeu
 │   │   └── GameRecord.swift      # partie sauvegardée : graine, règles, actions numérotées par pas
-│   └── Tests/                    # 67 tests Swift Testing en 16 suites (moteur et jeu)
+│   └── Tests/                    # 79 tests Swift Testing en 16 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -160,6 +164,36 @@ Constat de Laurent : vers le milieu de la semaine 2, une destination déborde al
 - `DestinationStatus` : `waiting` et `onTheWay` (`pins` devient leur somme calculée). Dessin : pin plein pour une demande en attente, pin creux (blanc à contour coloré) pour une voiture en route ; l'anneau de pins s'agrandit jusqu'à 16 places. Barre du bas : demandes en attente seulement. Légende et tutoriel mis à jour.
 - `GameRecord.currentFormat` passe à 3 (partie en cours d'une version antérieure ignorée). Test ajouté : « A car on its way serves its demand ».
 
+## Refonte de la carte (0.6.0)
+
+Inspirée d'une capture de Mini Motorways en semaine 7 fournie par Laurent : on reprend les principes (routes larges et arrondies, autoroutes surélevées, rivière, destinations plus grosses, quartiers mêlés), pas l'apparence. Le style maquette (prairie, champs, arbres) et les couleurs du projet restent.
+
+- **Carte** : 32 × 22 cases (`GameMap.generateTerrain`), une rivière d'un bord à l'autre (`GameMap.river`, `makeRiver` : tronçons droits de 3 à 7 cases, coudes à angle droit de 1 à 3 cases, près du milieu), un lac sur 60 % des cartes, une chaîne de montagnes par 300 cases. Une diagonale ne peut pas passer entre deux cases d'eau (raison `.terrain`).
+- **Zone ouverte** (`GameMap.playArea`, `CellRect`) : 20 × 14 cases au centre au départ, +2 en largeur et en hauteur chaque semaine (`GameRules.playArea(week:)`), toute la carte en semaine 7. Bâtiments et routes seulement dedans (raison `.outsideMap`). La caméra cadre la zone (`MapCamera.setFocus`) ; le reste est grisé avec un cadre en pointillé.
+- **Destinations** sur un lot de 2 × 2 cases (`Destination(corner:entrance:color:)`, `covers`, `cells`, `distance(to:)`) : bâtiment et parking, une seule entrée (le nœud du moteur), les trois autres cases fermées aux routes (`isClosedLotCell`). Emplacement : balayage de tous les lots libres de la zone (`spotForDestination`), à 2 cases des maisons et 3 des autres lots, de préférence à 5 cases ou plus des autres destinations et à 6 cases des maisons de la couleur. Pins sur le toit (`MapPieces.roofPins`) : blanc = en attente, contour = voiture en route.
+- **Couleurs** : 6 (`purple`, `teal` ajoutées), nouvelles couleurs aux jours 2, 5, 9, 15, 22. **Destinations supplémentaires** : jour 8 puis tous les 6 jours, pour la couleur qui a le plus de maisons par destination. Sans place, nouvel essai 20 s plus tard (`nextDestinationAttempt`) au lieu de perdre la couleur. La demande d'une maison reliée est partagée entre les destinations de sa couleur qu'elle atteint (une 2e destination ne double pas la demande).
+- **Quartiers** (`spotForHouse`) : 3 fois sur 4, une maison rejoint un quartier de sa couleur de moins de 6 maisons (`neighbourhoodSize`), à côté d'une maison, de préférence dans l'alignement et le long d'une route ; sinon un nouveau quartier démarre à 3-10 cases d'une destination de sa couleur, à 3 cases de toute maison. Une case d'écart entre couleurs différentes, jamais de bloc de 2 × 2 maisons, toujours une case libre ou une route à côté de chaque maison. Maison suivante : couleur qui a le moins de maisons par destination.
+- **Autoroutes surélevées** (`Motorway`, `RoadNetwork.addLink`, `Simulation.addLink`) : une liaison entre deux cases de terre éloignées de 3 à 10 cases, qui passe au-dessus de tout et ne rejoint les rues qu'à ses deux bouts (échangeurs). Courbe de Bézier quadratique ; le renflement (`bend`, en cases, au dixième, au plus un quart de la distance) vient du point du geste le plus éloigné de la ligne droite. Pour le moteur, une voie de la longueur de la courbe, à 90 km/h. Inventaire en autoroutes entières (`Inventory.motorways`), récompense « 1 autoroute ». Aucun bâtiment n'apparaît sous une autoroute. Gomme : `GameSession.road(near:)` cherche d'abord les autoroutes.
+- **Dessin des routes** (`RoadGeometry`) : asphalte de 0,42 case (0,32 avant), virages arrondis aux cases à deux rues qui ne vont pas tout droit (courbe à 0,5 case du centre, 0,38 pour un virage serré). Le moteur garde ses voies droites ; l'instantané donne la voie et la position de chaque voiture (`VehicleDot.lane`, `position`) et `RoadGeometry.place` la pose sur la courbe. Carrefours, impasses et allées restent droits. Autoroutes dessinées au-dessus de tout, avec ombre portée, bords jaunes et échangeurs ronds ; leurs voitures passent au-dessus.
+- **Rivière** dessinée comme une bande à coudes arrondis fusionnée avec les lacs (`MapDecor.riverLine`).
+- **Stock** : +8 tronçons par jour (6 avant ; Difficile 6), 2 ponts au départ. Prototype Python (10 cartes, joueur glouton qui relie chaque maison au réseau de sa couleur, ponts illimités) : tronçons nécessaires d'environ 20-30 (jour 2), 35-45 (jour 4), 55-70 (jour 7), 90-125 (jour 14), 300-330 (jour 49) ; 11-13 destinations et environ 140 maisons en semaine 7, 90 % des maisons ont une voisine de leur couleur.
+- **Sauvegarde** : `GameRecord.currentFormat` = 4, action `buildMotorway(Motorway)`. Une partie en cours d'une version antérieure est ignorée.
+
+## Lisibilité et terrain (0.7.0)
+
+D'après deux autres captures de Mini Motorways fournies par Laurent (une carte pastel avec trois autoroutes et Rio). Les principes sont repris, l'apparence reste celle du projet.
+
+- **Types de carte** (`MapKind`, `GameMap.kind`, premier tirage de la graine) : rivière (la 0.6.0), côte (mer le long d'un grand côté, profondeur de 3 à 5 cases qui varie d'une case à la fois, `addSea`), baie (mer de 2 à 3 cases et une baie en demi-ellipse de 4 à 8 cases de large qui entre de 40 à 50 % dans les terres, `addBay`), lacs (trois lacs). Chaque carte a une ou deux collines de 12 à 28 cases (`addHill`, croissance aléatoire) et une petite par 600 cases. Jusqu'à 20 essais pour que la zone de départ (20 × 14 au centre) ait au moins 62 % de terre. Sur 40 graines : 16 baies, 10 lacs, 7 rivières, 7 côtes. Le titre du type de carte s'affiche en fin de partie.
+- **Collines** : terrain `mountain` dessiné en trois terrasses vertes qui suivent le contour (disques fusionnés comme les lacs, par distance au bord), ombre portée, arbres sur les pentes, pics rocheux enneigés sur le cœur des grandes collines seulement (`MapDecor.hillLevels`, `hillTrees`, `peaks`). La mer continue au-delà du bord de la carte (pas de plage sur le bord).
+- **Tunnels qui tournent** : à l'intérieur d'une colline, un tunnel peut changer de direction, sans repasser par une case (`runVisited`), 8 cases au plus (`RoadPlanner.maxTunnelCells`). Les virages dans un tunnel restent dessinés en tunnel. **Ponts** : toujours en ligne droite (droite ou diagonale), jusqu'à 7 cases (`maxBridgeCells`, 4 avant).
+- **Quartiers plus denses** : l'accès d'une maison se fait par un de ses quatre côtés (plus en diagonale) ; la règle « pas de bloc de 2 × 2 maisons » disparaît, d'où des blocs dos à dos sur deux rangs, jamais trois (le rang du milieu n'aurait aucun côté libre). Une case qui touche deux maisons du quartier est légèrement préférée.
+- **Alerte de débordement** (`MapPieces.overflowAlert`, `overflowArrow`) : un repère rouge de taille fixe (34 points) avec un point d'exclamation et l'anneau du compte à rebours, au-dessus de la destination ; si elle est hors de vue, un badge rouge au bord de l'écran avec une flèche vers elle. Dessinés après tout le reste.
+- **Barre d'outils** (`GameView`) : en haut à droite, score, demandes en attente (rouge en cas de débordement) et horloge de la semaine (`WeekClock` : arc qui se remplit jusqu'à la récompense, jour LUN à DIM, numéro de semaine ; `GameModel.weekProgress`) ; à droite, les quatre outils en boutons ronds ; en bas, une tuile par stock (`InventoryItem`, dessin de la légende, compteur), qui choisit l'outil : Routes, Ponts et Tunnels → Construire ; Autoroutes → mode autoroute (remplace l'interrupteur) ; Giratoires et Feux → Équiper. Le sélecteur d'outils et la ligne de texte d'inventaire disparaissent.
+- **Voitures garées** : jusqu'à deux devant chaque maison (`HouseStatus.carsAtHome`), et dans les places des parkings pendant leurs 4 s d'arrêt (`DestinationStatus.parked`, jusqu'à 10).
+- **Numéros d'autoroute** (`MapPieces.motorwayShield`, dans l'ordre de construction) au milieu de chaque autoroute ; **impasses en raquette** (`RoadGeometry.deadEnds` : une seule rue, pas de bâtiment) avec un petit îlot planté.
+- **Sauvegarde** : `GameRecord.currentFormat` = 5 (la génération de carte change).
+- Prototype Python (10 cartes des quatre types, joueur glouton) : 6 couleurs, 7 à 11 destinations et environ 140 maisons en semaine 7 ; tronçons nécessaires proches de la 0.6.0 (environ 60-68 au jour 7, 105-116 au jour 14) ; moins de destinations sur les cartes côte et baie, faute de terre libre.
+
 ## État des versions
 
 ### 0.1.0 (20 novembre 2026) : moteur et banc d'essai
@@ -218,6 +252,14 @@ La 0.5.2 (avec `import Foundation` dans les tests) a été compilée et install�
 
 La 0.5.3 a été installée. Débordement sur les seules demandes en attente, croissance de la demande plafonnée, pins pleins et creux. 67 tests en 16 suites. Non vérifiée sur Codemagic au moment de la livraison.
 
+### 0.6.0 (21 novembre 2026) : refonte de la carte
+
+La 0.5.4 n'avait pas encore été vérifiée sur Codemagic au moment de cette livraison. Voir « Refonte de la carte (0.6.0) ». Moteur : `RoadSegment.isLink`, `RoadNetwork.addLink`, `Simulation.addLink`, `VehicleDot.lane` et `position`. Nouveaux fichiers `App/RoadGeometry.swift` et `GameCore/Motorway.swift`. 9 tests ajoutés (liaisons, rivière, entrée des lots, zone ouverte, diagonale sur l'eau, cadrage de la caméra, sens du renflement, voitures sur l'autoroute, destination supplémentaire) ; test de l'autoroute réécrit ; « New houses grow close to their destination » remplacé par un test des quartiers : 76 tests en 16 suites. Aperçus approximatifs rendus en Python (PIL) avant livraison.
+
+### 0.7.0 (21 novembre 2026) : lisibilité et terrain
+
+Livrée avant la vérification de la 0.6.0 sur Codemagic (choix de Laurent). Voir « Lisibilité et terrain (0.7.0) ». Aucun changement du moteur de trafic. Tests : test de la rivière remplacé par « Each kind of map » (24 graines) et « The four kinds of map all come up », ajout de « A tunnel may turn inside a hill » et « Houses stand back to back two deep », « Bridges go straight » passe à 7 cases, voitures garées vérifiées dans « Once connected » : 79 tests en 16 suites.
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
@@ -229,7 +271,7 @@ La 0.5.3 a été installée. Débordement sur les seules demandes en attente, cr
 
 ## Prochaine étape
 
-Selon les retours sur appareil : équilibrage (rythme des demandes, stock, durée des jours), performances du rendu si besoin, éventuellement musique d'ambiance, défi quotidien à graine fixe, statistiques de fin de partie.
+Compiler 0.6.0 et 0.7.0 sur Codemagic (les deux n'ont jamais été compilées). Vérifier sur appareil la barre d'outils sur iPhone (place des tuiles et du rail d'outils), l'alerte hors écran, les tunnels qui tournent, les quatre types de carte. Puis vérifier la 0.6.0 sur appareil : lisibilité de la carte 32 × 22 sur iPhone (zoom nécessaire), virages et voitures sur les courbes, geste de l'autoroute, rythme d'apparition des quartiers et des destinations, stock. Ensuite : équilibrage, performances du rendu si besoin, musique d'ambiance, défi quotidien à graine fixe, statistiques de fin de partie.
 
 ## Ancienne prochaine étape (pour mémoire)
 

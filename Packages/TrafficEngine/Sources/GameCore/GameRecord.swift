@@ -4,6 +4,7 @@ import TrafficEngine
 /// Something the player did, replayed exactly when a saved game is resumed.
 public enum PlayerAction: Codable, Sendable, Equatable {
     case build(RoadPlan)
+    case buildMotorway(Motorway)
     case erase(RoadSegment)
     case equip(JunctionControl, GridPoint)
     case chooseReward(Int)
@@ -27,8 +28,11 @@ public struct GameRecord: Codable, Sendable, Equatable {
     /// Format of the file; changed if the record ever needs different fields, or when the rules
     /// change in a way that would make an older game replay differently (2: houses placed near
     /// the roads of their destination, demand from connected houses, in 0.5.2; 3: overflow on
-    /// waiting demands only and bounded demand growth, in 0.5.4).
-    public static let currentFormat = 3
+    /// waiting demands only and bounded demand growth, in 0.5.4; 4: larger map with a river and
+    /// a play area that grows, destinations on 2 x 2 lots, neighbourhoods of houses, raised
+    /// motorways, in 0.6.0; 5: kinds of map with hills, denser neighbourhoods, turning tunnels and
+    /// longer bridges, in 0.7.0).
+    public static let currentFormat = 5
 
     public var format: Int
     /// Seed of the map (terrain) and of the game.

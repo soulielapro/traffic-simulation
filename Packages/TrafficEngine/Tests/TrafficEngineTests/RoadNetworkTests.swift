@@ -30,6 +30,23 @@ struct RoadNetworkTests {
         #expect(abs(network[lane: diagonal].length - 70.710678) < 1e-4)
     }
 
+    @Test("A link joins cells that are not neighbours, as long as given but never shorter than the straight line")
+    func links() throws {
+        var network = RoadNetwork()
+        try network.addLink(from: GridPoint(0, 0), to: GridPoint(5, 0), length: 300)
+        let lane = try #require(network.lane(from: GridPoint(0, 0), to: GridPoint(5, 0)))
+        #expect(network[lane: lane].length == 300)
+        #expect(network[lane: lane].kind == .motorway)
+        #expect(network.roadSegments == [RoadSegment(GridPoint(0, 0), GridPoint(5, 0))])
+        #expect(network.roadSegments[0].isLink)
+        #expect(!RoadSegment(GridPoint(0, 0), GridPoint(1, 1)).isLink)
+        try network.addLink(from: GridPoint(0, 2), to: GridPoint(4, 2), length: 10)
+        let short = try #require(network.lane(from: GridPoint(0, 2), to: GridPoint(4, 2)))
+        #expect(network[lane: short].length == 200)
+        let twice = networkError { try network.addLink(from: GridPoint(5, 0), to: GridPoint(0, 0), length: 300) }
+        #expect(twice == .roadAlreadyExists(GridPoint(5, 0), GridPoint(0, 0)))
+    }
+
     @Test("Roads only link neighbouring cells and are never built twice")
     func invalidRoads() throws {
         var network = RoadNetwork()

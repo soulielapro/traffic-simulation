@@ -29,25 +29,83 @@ struct MapGenerationTests {
         #expect(GameMap.generate(seed: 12) != GameMap.generate(seed: 13))
     }
 
-    @Test("Buildings stand on land, inside the map, spread out", arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as [UInt64])
+    @Test("Buildings stand on land, destinations on 2 x 2 lots, houses apart from them", arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as [UInt64])
     func buildingsArePlacedSensibly(seed: UInt64) {
         let map = GameMap.generate(seed: seed)
         #expect(map.destinations.count == 2)
         #expect(map.houses.count == 6)
         #expect(Set(map.destinations.map(\.color)).count == 2)
-        let points = map.houses.map(\.point) + map.destinations.map(\.point)
-        #expect(Set(points).count == points.count)
-        for point in points {
-            #expect(point.x >= 1 && point.y >= 1 && point.x <= map.width - 2 && point.y <= map.height - 2)
+        let houses = map.houses.map(\.point)
+        #expect(Set(houses).count == houses.count)
+        for point in houses {
+            #expect(map.terrain.contains(point))
             #expect(map.terrain[point] == .land)
         }
-        for house in map.houses {
-            for destination in map.destinations {
-                #expect(house.point.distance(to: destination.point) >= 3)
+        for destination in map.destinations {
+            #expect(destination.size == 2)
+            #expect(destination.covers(destination.point))
+            for cell in destination.cells {
+                #expect(cell.x >= 1 && cell.y >= 1 && cell.x <= map.width - 2 && cell.y <= map.height - 2)
+                #expect(map.terrain[cell] == .land)
+            }
+            for house in houses {
+                #expect(destination.distance(to: house) >= 2)
             }
         }
-        #expect(map.destinations[0].point.distance(to: map.destinations[1].point) >= 4)
-        #expect(!map.cells(of: .water).isEmpty)
+        #expect(map.destinations[0].distance(to: map.destinations[1]) >= 3)
+    }
+
+    @Test("Each kind of map has its water, hills, and a starting area mostly of land", arguments: Array(1...24) as [UInt64])
+    func mapKinds(seed: UInt64) throws {
+        let map = GameMap.generateTerrain(seed: seed)
+        #expect(map.width == 32 && map.height == 22)
+        #expect(!map.cells(of: .mountain).isEmpty)
+        let start = CellRect(width: 20, height: 14, centredIn: map.width, map.height)
+        var land = 0
+        for y in start.minY...start.maxY {
+            for x in start.minX...start.maxX where map.terrain[GridPoint(x, y)] == .land {
+                land += 1
+            }
+        }
+        #expect(Double(land) >= 0.6 * Double(start.width * start.height))
+        func edgeWater() -> Int {
+            var count = 0
+            for x in 0..<map.width where map.terrain[GridPoint(x, 0)] == .water || map.terrain[GridPoint(x, map.height - 1)] == .water {
+                count += 1
+            }
+            for y in 0..<map.height where map.terrain[GridPoint(0, y)] == .water || map.terrain[GridPoint(map.width - 1, y)] == .water {
+                count += 1
+            }
+            return count
+        }
+        switch map.kind {
+        case .river:
+            // From one edge to the other, one cell at a time.
+            let first = try #require(map.river.first)
+            let last = try #require(map.river.last)
+            #expect((first.x == 0 && last.x == map.width - 1) || (first.y == 0 && last.y == map.height - 1))
+            for cell in map.river {
+                #expect(map.terrain[cell] == .water)
+            }
+            for index in 1..<map.river.count {
+                let step = abs(map.river[index].x - map.river[index - 1].x) + abs(map.river[index].y - map.river[index - 1].y)
+                #expect(step == 1)
+            }
+        case .coast, .bay:
+            // The sea along a whole side.
+            #expect(map.river.isEmpty)
+            #expect(edgeWater() >= min(map.width, map.height))
+        case .lakes:
+            #expect(map.river.isEmpty)
+            #expect(edgeWater() == 0)
+            #expect(!map.cells(of: .water).isEmpty)
+        }
+    }
+
+    @Test("The four kinds of map all come up")
+    func allKinds() {
+        let kinds = Set((1...40).map { GameMap.generateTerrain(seed: UInt64($0)).kind })
+        #expect(kinds == Set(MapKind.allCases))
     }
 }
 
@@ -117,6 +175,45 @@ struct RoadDrawingTests {
         )
     }
 
+    @Test("Only the entrance of a destination lot takes a road")
+    func lotEntrance() {
+        let lot = Destination(corner: GridPoint(6, 1), entrance: GridPoint(6, 2), color: .blue)
+        let map = GameMap(terrain: GridMap(width: 12, height: 6), houses: [], destinations: [lot])
+        #expect(map.isBuilding(GridPoint(7, 1)))
+        #expect(map.isClosedLotCell(GridPoint(7, 1)))
+        #expect(!map.isClosedLotCell(GridPoint(6, 2)))
+        let entrance = RoadPlanner.plan(cells: straight(2, 3, 6), map: map, network: RoadNetwork(), stock: 10)
+        #expect(entrance.cost == 3)
+        #expect(entrance.reason == nil)
+        let side = RoadPlanner.plan(cells: straight(1, 3, 6), map: map, network: RoadNetwork(), stock: 10)
+        #expect(side.cost == 2)
+        #expect(side.reason == .building)
+    }
+
+    @Test("Roads stay inside the play area")
+    func playArea() {
+        let area = CellRect(minX: 2, minY: 1, maxX: 9, maxY: 4)
+        let map = GameMap(terrain: GridMap(width: 12, height: 6), houses: [], destinations: [], playArea: area)
+        let inside = RoadPlanner.plan(cells: straight(2, 2, 9), map: map, network: RoadNetwork(), stock: 10)
+        #expect(inside.cost == 7)
+        let outside = RoadPlanner.plan(cells: straight(2, 8, 11), map: map, network: RoadNetwork(), stock: 10)
+        #expect(outside.cost == 1)
+        #expect(outside.reason == .outsideMap)
+        #expect(CellRect(width: 20, height: 14, centredIn: 32, 22) == CellRect(minX: 6, minY: 4, maxX: 25, maxY: 17))
+        #expect(CellRect(width: 40, height: 30, centredIn: 32, 22) == CellRect(minX: 0, minY: 0, maxX: 31, maxY: 21))
+    }
+
+    @Test("A diagonal road cannot slip between two cells of water")
+    func diagonalOverWater() {
+        var terrain = GridMap(width: 12, height: 6)
+        terrain[GridPoint(5, 2)] = .water
+        terrain[GridPoint(6, 3)] = .water
+        let map = GameMap(terrain: terrain, houses: [], destinations: [])
+        let plan = RoadPlanner.plan(cells: [GridPoint(5, 3), GridPoint(6, 2)], map: map, network: RoadNetwork(), stock: 10)
+        #expect(plan.cost == 0)
+        #expect(plan.reason == .terrain)
+    }
+
     @Test("Two diagonal roads cannot cross")
     func diagonalCrossing() throws {
         let map = testMap()
@@ -148,6 +245,21 @@ struct CameraTests {
         let world = camera.toWorld(screen.x, screen.y, viewWidth: 390, viewHeight: 500)
         #expect(abs(world.x - 333) < 1e-9)
         #expect(abs(world.y - 222) < 1e-9)
+    }
+
+    @Test("The focus fills the view at zoom 1")
+    func focus() {
+        var camera = MapCamera(worldWidth: 1600, worldHeight: 1100)
+        camera.setFocus(minX: 300, minY: 200, width: 1000, height: 700)
+        #expect(camera.centerX == 800)
+        #expect(camera.centerY == 550)
+        let left = camera.toScreen(300, 550, viewWidth: 1000, viewHeight: 700)
+        let right = camera.toScreen(1300, 550, viewWidth: 1000, viewHeight: 700)
+        #expect(abs((right.x - left.x) - 960) < 1e-6)
+        camera.setZoom(2, viewWidth: 1000, viewHeight: 700)
+        camera.pan(dx: 100_000, dy: 0, viewWidth: 1000, viewHeight: 700)
+        let edge = camera.toScreen(300, 550, viewWidth: 1000, viewHeight: 700)
+        #expect(abs(edge.x) < 1e-6)
     }
 
     @Test("Zoom stays between 1 and 4, and the map cannot be dragged away")
@@ -198,7 +310,13 @@ struct GameSessionTests {
         #expect(plan.cost == 9)
         #expect(session.build(plan) == 9)
         #expect(session.stock == 11)
-        session.advance(by: 300)
+        #expect(session.houseStatuses[0].carsAtHome == 2)
+        var sawParked = false
+        for _ in 0..<300 {
+            session.advance(by: 1)
+            if session.destinationStatuses[0].parked > 0 { sawParked = true }
+        }
+        #expect(sawParked)
         #expect(session.score >= 3)
         #expect(session.phase == .playing)
         #expect(session.houseStatuses[0].carsAway <= 2)
@@ -231,7 +349,9 @@ struct GameSessionTests {
     func buildingsAppear() {
         let terrain = GameMap.generateTerrain(seed: 4)
         let session = GameSession(map: terrain, seed: 4)
+        #expect(session.map.playArea == CellRect(minX: 6, minY: 4, maxX: 25, maxY: 17))
         #expect(session.map.destinations.count == 1)
+        #expect(session.map.destinations.first?.size == 2)
         #expect(session.map.houses.count == 2)
         session.advance(by: 125)
         #expect(session.day == 2)
@@ -240,6 +360,7 @@ struct GameSessionTests {
         #expect(session.map.houses.count >= 5)
         for house in session.map.houses {
             #expect(session.map.terrain[house.point] == .land)
+            #expect(session.map.playArea.contains(house.point))
         }
         // A new day gives road tiles.
         #expect(session.stock == GameRules().startingStock + GameRules().dailyStock)
@@ -283,12 +404,12 @@ struct CrossingTests {
         #expect(plan.blocked == RoadSegment(GridPoint(5, 2), GridPoint(6, 2)))
     }
 
-    @Test("Bridges go straight and are at most four cells long")
+    @Test("Bridges go straight and are at most seven cells long")
     func bridgeLimits() {
         var terrain = GridMap(width: 12, height: 6)
-        for x in 3...7 { terrain[GridPoint(x, 2)] = .water }
+        for x in 2...9 { terrain[GridPoint(x, 2)] = .water }
         let lake = GameMap(terrain: terrain, houses: [], destinations: [])
-        let tooLong = RoadPlanner.plan(cells: straight(2, 2, 8), map: lake, network: RoadNetwork(), stock: 10, bridges: 1)
+        let tooLong = RoadPlanner.plan(cells: straight(2, 1, 10), map: lake, network: RoadNetwork(), stock: 10, bridges: 1)
         #expect(tooLong.reason == .crossingTooLong)
         #expect(tooLong.segments.isEmpty)
 
@@ -298,6 +419,24 @@ struct CrossingTests {
         )
         #expect(crooked.reason == .crookedCrossing)
         #expect(crooked.segments.isEmpty)
+    }
+
+    @Test("A tunnel may turn inside a hill, but not come back on itself")
+    func turningTunnel() {
+        var terrain = GridMap(width: 12, height: 8)
+        for y in 1...4 {
+            for x in 4...6 { terrain[GridPoint(x, y)] = .mountain }
+        }
+        let hill = GameMap(terrain: terrain, houses: [], destinations: [])
+        let cells = [GridPoint(3, 2), GridPoint(4, 2), GridPoint(5, 2), GridPoint(5, 3), GridPoint(5, 4), GridPoint(5, 5)]
+        let plan = RoadPlanner.plan(cells: cells, map: hill, network: RoadNetwork(), stock: 10, tunnels: 1)
+        #expect(plan.reason == nil)
+        #expect(plan.tunnelsUsed == 1)
+        #expect(plan.segments.count == 5)
+        #expect(plan.cost == 0)
+        let loop = [GridPoint(3, 2), GridPoint(4, 2), GridPoint(5, 2), GridPoint(5, 3), GridPoint(4, 3), GridPoint(4, 2)]
+        let looping = RoadPlanner.plan(cells: loop, map: hill, network: RoadNetwork(), stock: 10, tunnels: 1)
+        #expect(looping.reason == .crookedCrossing)
     }
 
     @Test("A tunnel goes through the mountain")
@@ -326,20 +465,55 @@ struct CrossingTests {
         #expect(session.crossings.isEmpty)
     }
 
-    @Test("A motorway stroke uses motorway tiles and builds fast roads")
-    func motorway() {
-        let rules = GameRules(startingStock: 20, startingInventory: Inventory(motorwayTiles: 3), spawnsBuildings: false)
+    @Test("A motorway joins two distant cells over the water, curved, and is given back when erased")
+    func motorway() throws {
+        let rules = GameRules(startingStock: 20, startingInventory: Inventory(motorways: 1), spawnsBuildings: false)
         let session = GameSession(map: testMap(), rules: rules, seed: 1)
-        let plan = session.plan(cells: straight(4, 1, 3), kind: .motorway)
-        #expect(plan.cost == 2)
-        #expect(session.build(plan) == 2)
-        #expect(session.inventory.motorwayTiles == 1)
+        #expect(session.planMotorway(from: GridPoint(3, 2), to: GridPoint(4, 2), bend: 0).reason == .motorwayLength)
+        #expect(session.planMotorway(from: GridPoint(3, 2), to: GridPoint(6, 2), bend: 0).reason == .terrain)
+        #expect(session.planMotorway(from: GridPoint(9, 1), to: GridPoint(10, 1), bend: 0).reason == .building)
+        let plan = session.planMotorway(from: GridPoint(3, 2), to: GridPoint(9, 3), bend: 0.8)
+        #expect(plan.isBuildable)
+        #expect(plan.motorway.bend == 0.8)
+        #expect(session.build(plan.motorway))
+        #expect(session.inventory.motorways == 0)
         #expect(session.stock == 20)
-        let segment = RoadSegment(GridPoint(1, 4), GridPoint(2, 4))
+        let segment = RoadSegment(GridPoint(3, 2), GridPoint(9, 3))
         #expect(session.simulation.network.kind(of: segment) == .motorway)
+        // The link is as long as the curve: longer than the straight line.
+        let lane = try #require(session.simulation.network.lane(from: GridPoint(3, 2), to: GridPoint(9, 3)))
+        let straightLength = GridPoint(3, 2).distance(to: GridPoint(9, 3)) * RoadNetwork.cellSize
+        #expect(session.simulation.network[lane: lane].length > straightLength + 1)
+        #expect(session.planMotorway(from: GridPoint(1, 4), to: GridPoint(5, 4), bend: 0).reason == .noStock)
+        // The eraser finds it in the middle of its curve.
+        let middle = plan.motorway.point(at: 0.5)
+        #expect(session.road(near: middle.x, middle.y, radius: 10) == segment)
         #expect(session.erase(segment))
-        #expect(session.inventory.motorwayTiles == 2)
-        #expect(session.stock == 20)
+        #expect(session.inventory.motorways == 1)
+        #expect(session.motorways.isEmpty)
+    }
+
+    @Test("A motorway bulges to the same side whichever end the stroke starts from")
+    func motorwayDirection() {
+        let forward = Motorway(from: GridPoint(1, 1), to: GridPoint(7, 1), bend: 1)
+        let backward = Motorway(from: GridPoint(7, 1), to: GridPoint(1, 1), bend: -1)
+        #expect(forward == backward)
+        #expect(forward.point(at: 0.5).y < RoadNetwork.worldPosition(of: GridPoint(4, 1)).y)
+        // Limited to a quarter of the distance between the ends.
+        #expect(Motorway(from: GridPoint(1, 1), to: GridPoint(5, 1), bend: 3).bend == 1)
+    }
+
+    @Test("Cars drive along a motorway between a house and its destination")
+    func carsUseMotorway() {
+        let rules = GameRules(startingStock: 20, startingInventory: Inventory(motorways: 1), pinsPerMinutePerHouse: 1, spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 1)
+        #expect(session.build(session.plan(cells: straight(1, 1, 2))) == 1)
+        #expect(session.build(session.plan(cells: straight(1, 9, 10))) == 1)
+        #expect(session.build(session.planMotorway(from: GridPoint(2, 1), to: GridPoint(9, 1), bend: 0.6).motorway))
+        session.advance(by: 300)
+        #expect(session.score >= 3)
+        #expect(session.phase == .playing)
+        #expect(session.simulation.statistics.safetyInterventions == 0)
     }
 }
 
@@ -392,7 +566,7 @@ struct EquipmentTests {
         case .trafficLights(let count): #expect(session.inventory.trafficLights == count)
         case .bridges(let count): #expect(session.inventory.bridges == count)
         case .tunnels(let count): #expect(session.inventory.tunnels == count)
-        case .motorway(let count): #expect(session.inventory.motorwayTiles == count)
+        case .motorway(let count): #expect(session.inventory.motorways == count)
         }
         session.advance(by: 5)
         #expect(session.time > frozen)
@@ -403,12 +577,24 @@ struct EquipmentTests {
 struct SavedGameTests {
     @Test("A game rebuilt from its record, through a JSON file, is exactly the same")
     func replayMatchesOriginal() throws {
-        let rules = GameRules(dayLength: 20, startingStock: 40, startingInventory: Inventory(roundabouts: 1, bridges: 1))
+        let rules = GameRules(dayLength: 20, startingStock: 40, startingInventory: Inventory(roundabouts: 1, bridges: 1, motorways: 1))
         let original = GameSession(map: GameMap.generateTerrain(seed: 21), rules: rules, seed: 21)
         original.advance(by: 25)
         let house = original.map.houses[0].point
         let destination = original.map.destinations[0].point
         original.build(original.plan(cells: CellPath.between(house, destination)))
+        // A curved motorway somewhere in the play area.
+        let area = original.map.playArea
+        search: for y in area.minY...area.maxY {
+            for x in area.minX...(area.maxX - 5) {
+                let plan = original.planMotorway(from: GridPoint(x, y), to: GridPoint(x + 5, y), bend: 0.7)
+                if plan.isBuildable {
+                    original.build(plan.motorway)
+                    break search
+                }
+            }
+        }
+        #expect(original.motorways.count == 1)
         original.advance(by: 40)
         if let first = original.simulation.network.roadSegments.first {
             original.erase(first)
@@ -444,19 +630,67 @@ struct SavedGameTests {
 
 @Suite("Balance")
 struct BalanceTests {
-    @Test("New houses grow close to their destination", arguments: [4, 11, 23] as [UInt64])
-    func housesStayClose(seed: UInt64) {
-        let session = GameSession(map: GameMap.generateTerrain(seed: seed), seed: seed)
-        session.advance(by: 300)
-        #expect(session.map.houses.count >= 6)
-        for house in session.map.houses {
-            let destination = session.map.destinations.first { $0.color == house.color }
-            #expect(destination != nil)
-            if let destination {
-                let distance = house.point.chebyshevDistance(to: destination.point)
-                #expect(distance >= 2 && distance <= 5)
+    @Test("Houses grow in neighbourhoods, apart from other colours, within reach of their destinations", arguments: [4, 11, 23] as [UInt64])
+    func neighbourhoods(seed: UInt64) {
+        let rules = GameRules(overflowDelay: 100_000)
+        let session = GameSession(map: GameMap.generateTerrain(seed: seed), rules: rules, seed: seed)
+        session.advance(by: 700)
+        let map = session.map
+        #expect(Set(map.destinations.map(\.color)).count == 3)
+        #expect(map.houses.count >= 12)
+        var grouped = 0
+        for house in map.houses {
+            #expect(map.playArea.contains(house.point))
+            #expect(map.terrain[house.point] == .land)
+            for other in map.houses where other.color != house.color {
+                #expect(other.point.chebyshevDistance(to: house.point) >= 2)
+            }
+            for destination in map.destinations {
+                #expect(destination.distance(to: house.point) >= 2)
+            }
+            let sameColour = map.houses.filter { $0.color == house.color && $0.point != house.point }
+            if sameColour.contains(where: { $0.point.chebyshevDistance(to: house.point) == 1 }) {
+                grouped += 1
+            }
+            let nearest = map.destinations.filter { $0.color == house.color }.map { $0.distance(to: house.point) }.min()
+            #expect(nearest != nil)
+            if let nearest {
+                #expect(nearest <= 16)
             }
         }
+        // Most houses have a neighbour of their colour.
+        #expect(grouped * 2 >= map.houses.count)
+    }
+
+    @Test("Houses stand back to back two deep, never with no free side")
+    func denseBlocks() {
+        let map = GameMap(
+            terrain: GridMap(width: 12, height: 8),
+            houses: [
+                House(point: GridPoint(1, 1), color: .blue), House(point: GridPoint(2, 1), color: .blue),
+                House(point: GridPoint(1, 2), color: .blue),
+                House(point: GridPoint(7, 3), color: .blue), House(point: GridPoint(6, 4), color: .blue),
+                House(point: GridPoint(8, 4), color: .blue), House(point: GridPoint(7, 5), color: .blue),
+            ],
+            destinations: []
+        )
+        // Completes a block of 2 x 2: each house still has a free side.
+        #expect(map.fitsHouse(GridPoint(2, 2), color: .blue, network: RoadNetwork(), avoid: []))
+        // Surrounded on its four sides: no room for a driveway.
+        #expect(!map.fitsHouse(GridPoint(7, 4), color: .blue, network: RoadNetwork(), avoid: []))
+        // Next to another colour.
+        #expect(!map.fitsHouse(GridPoint(3, 1), color: .orange, network: RoadNetwork(), avoid: []))
+    }
+
+    @Test("A busy colour gets a second destination, and the demand is shared between them")
+    func extraDestination() {
+        let rules = GameRules(overflowDelay: 100_000, newColorDays: [], firstExtraDestinationDay: 2, extraDestinationInterval: 100)
+        let session = GameSession(map: GameMap.generateTerrain(seed: 5), rules: rules, seed: 5)
+        #expect(session.map.destinations.count == 1)
+        session.advance(by: 125)
+        #expect(session.map.destinations.count == 2)
+        #expect(session.map.destinations.allSatisfy { $0.color == .blue })
+        #expect(session.map.destinations[0].distance(to: session.map.destinations[1]) >= 3)
     }
 
     @Test("A car on its way serves its demand: it does not make the destination overflow")

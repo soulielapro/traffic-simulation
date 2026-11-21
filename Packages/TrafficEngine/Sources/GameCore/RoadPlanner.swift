@@ -33,16 +33,23 @@ public enum BlockReason: Sendable, Equatable, Codable {
     case crossing
     /// No road tile left.
     case noStock
-    /// A bridge or a tunnel must go straight, over one kind of obstacle only.
+    /// A bridge must go straight; a bridge or a tunnel crosses one kind of obstacle only, and a
+    /// tunnel never comes back to a cell it went through.
     case crookedCrossing
-    /// A bridge or a tunnel is limited in length (`RoadPlanner.maxCrossingCells` cells).
+    /// A bridge or a tunnel is limited in length (`RoadPlanner.maxBridgeCells` or
+    /// `maxTunnelCells` cells).
     case crossingTooLong
     /// The stroke ended over water or inside a mountain.
     case unfinishedCrossing
+    /// A motorway joins two cells `Motorway.minimumCells` to `Motorway.maximumCells` apart.
+    case motorwayLength
+    /// There is already a motorway between these two cells.
+    case alreadyBuilt
 }
 
-/// A bridge or a tunnel: straight segments over water or through a mountain, between two land
-/// cells. It uses one bridge or tunnel from the inventory, and no road tile.
+/// A bridge or a tunnel: segments over water (in a straight line) or through a mountain (they
+/// may turn), between two land cells. It uses one bridge or tunnel from the inventory, and no
+/// road tile.
 public struct Crossing: Sendable, Equatable, Codable {
     public enum Kind: Sendable, Equatable, Codable {
         case bridge
@@ -93,8 +100,10 @@ public struct RoadPlan: Sendable, Equatable, Codable {
 }
 
 public enum RoadPlanner {
-    /// Longest bridge or tunnel, in water or mountain cells.
-    public static let maxCrossingCells = 4
+    /// Longest bridge, in water cells: long enough to cross a bay.
+    public static let maxBridgeCells = 7
+    /// Longest tunnel, in mountain cells.
+    public static let maxTunnelCells = 8
 
     /// Plans the roads along consecutive cells of a stroke.
     /// - Parameters:
@@ -122,6 +131,7 @@ public enum RoadPlanner {
         var runSegments: [RoadSegment] = []
         var runDirection = (dx: 0, dy: 0)
         var runCells = 0
+        var runVisited = Set<GridPoint>()
 
         func result(blocked: RoadSegment?, reason: BlockReason?) -> RoadPlan {
             RoadPlan(segments: segments, crossings: crossings, kind: kind, blocked: blocked, reason: reason)
@@ -140,8 +150,12 @@ public enum RoadPlanner {
             }
 
             for point in [from, to] {
-                guard map.terrain.contains(point) else {
+                guard map.terrain.contains(point), map.playArea.contains(point) else {
                     return result(blocked: runSegments.first ?? segment, reason: .outsideMap)
+                }
+                // Only the entrance of a destination lot takes a road, and only one.
+                if map.isClosedLotCell(point) {
+                    return result(blocked: runSegments.first ?? segment, reason: .building)
                 }
                 if map.isBuilding(point) && network.degree(at: point) + plannedDegree[point, default: 0] >= 1 {
                     return result(blocked: segment, reason: .building)
@@ -157,6 +171,14 @@ public enum RoadPlanner {
             let fromTerrain = map.terrain[from]
             let toTerrain = map.terrain[to]
             if fromTerrain == .land && toTerrain == .land {
+                // A diagonal between two cells of water or mountain would slip across a river.
+                if segment.isDiagonal {
+                    let corner1 = map.terrain[GridPoint(segment.a.x, segment.b.y)]
+                    let corner2 = map.terrain[GridPoint(segment.b.x, segment.a.y)]
+                    if corner1 != .land && corner2 != .land {
+                        return result(blocked: runSegments.first ?? segment, reason: .terrain)
+                    }
+                }
                 guard tilesUsed < stock else { return result(blocked: segment, reason: .noStock) }
                 tilesUsed += 1
                 segments.append(segment)
@@ -178,17 +200,23 @@ public enum RoadPlanner {
                 runSegments = [segment]
                 runDirection = direction
                 runCells = 1
+                runVisited = [from, to]
                 continue
             }
+            // A bridge goes straight; a tunnel may turn inside the mountain, without looping.
+            let straightOn = direction.dx == runDirection.dx && direction.dy == runDirection.dy
             guard runKind == crossingKind,
-                  direction.dx == runDirection.dx, direction.dy == runDirection.dy,
+                  straightOn || crossingKind == .tunnel,
+                  !runVisited.contains(to),
                   fromTerrain == obstacle || fromTerrain == .land else {
                 return result(blocked: runSegments.first ?? segment, reason: .crookedCrossing)
             }
             runSegments.append(segment)
+            runVisited.insert(to)
             if toTerrain != .land {
                 runCells += 1
-                guard runCells <= maxCrossingCells else {
+                let longest = crossingKind == .bridge ? maxBridgeCells : maxTunnelCells
+                guard runCells <= longest else {
                     return result(blocked: runSegments.first ?? segment, reason: .crossingTooLong)
                 }
                 continue
@@ -206,6 +234,7 @@ public enum RoadPlanner {
             runKind = nil
             runSegments = []
             runCells = 0
+            runVisited = []
         }
         if let first = runSegments.first {
             return result(blocked: first, reason: .unfinishedCrossing)
@@ -213,11 +242,39 @@ public enum RoadPlanner {
         return result(blocked: nil, reason: nil)
     }
 
-    /// The road closest to a point (in metres), if one passes within `radius` metres.
+    /// Plans a motorway from the cell where the stroke started to the cell under the finger,
+    /// bulging sideways by `bend` cells (see `Motorway`).
+    /// - Parameter available: motorways left in the inventory.
+    public static func planMotorway(
+        from start: GridPoint,
+        to end: GridPoint,
+        bend: Double,
+        map: GameMap,
+        network: RoadNetwork,
+        available: Int
+    ) -> MotorwayPlan {
+        let motorway = Motorway(from: start, to: end, bend: bend)
+        func result(_ reason: BlockReason?) -> MotorwayPlan {
+            MotorwayPlan(motorway: motorway, reason: reason)
+        }
+        for point in [start, end] {
+            guard map.terrain.contains(point), map.playArea.contains(point) else { return result(.outsideMap) }
+            guard map.terrain[point] == .land else { return result(.terrain) }
+            guard !map.isBuilding(point) else { return result(.building) }
+        }
+        let span = start.distance(to: end)
+        guard span >= Motorway.minimumCells && span <= Motorway.maximumCells else { return result(.motorwayLength) }
+        guard !network.hasRoad(motorway.segment) else { return result(.alreadyBuilt) }
+        guard available > 0 else { return result(.noStock) }
+        return result(nil)
+    }
+
+    /// The street closest to a point (in metres), if one passes within `radius` metres.
+    /// Motorways are not streets: see `GameSession.road(near:_:radius:)`.
     public static func segment(near x: Double, _ y: Double, in network: RoadNetwork, radius: Double) -> RoadSegment? {
         var best: RoadSegment?
         var bestDistance = radius
-        for segment in network.roadSegments {
+        for segment in network.roadSegments where !segment.isLink {
             let a = RoadNetwork.worldPosition(of: segment.a)
             let b = RoadNetwork.worldPosition(of: segment.b)
             let distance = distanceToSegment(x, y, a.x, a.y, b.x, b.y)

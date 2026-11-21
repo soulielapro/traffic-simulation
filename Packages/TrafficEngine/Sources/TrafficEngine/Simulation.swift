@@ -248,6 +248,14 @@ public final class Simulation {
         networkDidChange(previousControls: previous, removedLanes: [])
     }
 
+    /// Builds a long link between two cells that need not be neighbours (a motorway that
+    /// passes over everything between its ends), `length` metres long.
+    public func addLink(from a: GridPoint, to b: GridPoint, length: Double, kind: RoadKind = .motorway) throws {
+        let previous = controls
+        try network.addLink(from: a, to: b, length: length, kind: kind)
+        networkDidChange(previousControls: previous, removedLanes: [])
+    }
+
     /// Removes a road. Vehicles on it disappear and their trips wait again at their origin, as
     /// if the drivers had gone back home; drivers who planned to take it choose another way.
     public func removeRoad(from a: GridPoint, to b: GridPoint) throws {
@@ -318,7 +326,9 @@ public final class Simulation {
                 y: a.y + dy * t + ux * offset,
                 heading: atan2(dy, dx),
                 speed: vehicle.speed,
-                destination: vehicle.destination ?? -1
+                destination: vehicle.destination ?? -1,
+                lane: vehicle.lane,
+                position: min(max(vehicle.position, 0), lane.length)
             ))
             speedSum += vehicle.speed
             if vehicle.speed < 1 { stopped += 1 }

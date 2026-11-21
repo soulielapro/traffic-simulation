@@ -1,12 +1,18 @@
 import Foundation
 
-/// The part of the map shown on screen: zoom and centre, in metres. At zoom 1 the whole map
-/// fits in the view; the camera never shows more than a margin outside the map.
+/// The part of the map shown on screen: zoom and centre, in metres. At zoom 1 the focus (the
+/// area open to building, or the whole map) fits in the view; the camera never shows more than
+/// a margin outside the focus.
 public struct MapCamera: Sendable, Equatable {
     public static let maxZoom = 4.0
 
     public let worldWidth: Double
     public let worldHeight: Double
+    /// The rectangle that fills the view at zoom 1, in metres.
+    public private(set) var focusMinX: Double = 0
+    public private(set) var focusMinY: Double = 0
+    public private(set) var focusWidth: Double
+    public private(set) var focusHeight: Double
     public private(set) var zoom: Double = 1
     public private(set) var centerX: Double
     public private(set) var centerY: Double
@@ -14,13 +20,26 @@ public struct MapCamera: Sendable, Equatable {
     public init(worldWidth: Double, worldHeight: Double) {
         self.worldWidth = max(worldWidth, 1)
         self.worldHeight = max(worldHeight, 1)
+        focusWidth = self.worldWidth
+        focusHeight = self.worldHeight
         centerX = self.worldWidth / 2
         centerY = self.worldHeight / 2
     }
 
+    /// Shows another part of the map at zoom 1: the view is centred on it and fits it.
+    public mutating func setFocus(minX: Double, minY: Double, width: Double, height: Double) {
+        focusMinX = minX
+        focusMinY = minY
+        focusWidth = max(width, 1)
+        focusHeight = max(height, 1)
+        zoom = 1
+        centerX = minX + focusWidth / 2
+        centerY = minY + focusHeight / 2
+    }
+
     /// Points per metre for a view of the given size.
     public func scale(viewWidth: Double, viewHeight: Double) -> Double {
-        let fit = min(max(viewWidth, 1) / worldWidth, max(viewHeight, 1) / worldHeight) * 0.96
+        let fit = min(max(viewWidth, 1) / focusWidth, max(viewHeight, 1) / focusHeight) * 0.96
         return fit * zoom
     }
 
@@ -47,13 +66,15 @@ public struct MapCamera: Sendable, Equatable {
         clamp(viewWidth: viewWidth, viewHeight: viewHeight)
     }
 
-    /// Keeps the map in view: when it is larger than the view, its edges cannot go further than
-    /// the edges of the view; otherwise it stays centred.
+    /// Keeps the focus in view: when it is larger than the view, its edges cannot go further
+    /// than the edges of the view; otherwise it stays centred.
     private mutating func clamp(viewWidth: Double, viewHeight: Double) {
         let s = scale(viewWidth: viewWidth, viewHeight: viewHeight)
         let halfWidth = viewWidth / (2 * s)
         let halfHeight = viewHeight / (2 * s)
-        centerX = worldWidth > 2 * halfWidth ? min(max(centerX, halfWidth), worldWidth - halfWidth) : worldWidth / 2
-        centerY = worldHeight > 2 * halfHeight ? min(max(centerY, halfHeight), worldHeight - halfHeight) : worldHeight / 2
+        let maxX = focusMinX + focusWidth
+        let maxY = focusMinY + focusHeight
+        centerX = focusWidth > 2 * halfWidth ? min(max(centerX, focusMinX + halfWidth), maxX - halfWidth) : focusMinX + focusWidth / 2
+        centerY = focusHeight > 2 * halfHeight ? min(max(centerY, focusMinY + halfHeight), maxY - halfHeight) : focusMinY + focusHeight / 2
     }
 }

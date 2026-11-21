@@ -21,6 +21,62 @@ enum MapTool: String, CaseIterable, Identifiable {
         case .move: return "Déplacer"
         }
     }
+
+    /// SF Symbol of the tool button.
+    var symbol: String {
+        switch self {
+        case .build: return "pencil"
+        case .erase: return "eraser"
+        case .equip: return "hand.tap"
+        case .move: return "arrow.up.and.down.and.arrow.left.and.right"
+        }
+    }
+}
+
+/// What the player owns, shown as tiles in the bottom bar.
+enum InventoryItem: CaseIterable, Identifiable {
+    case street
+    case bridge
+    case tunnel
+    case motorway
+    case roundabout
+    case trafficLight
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .street: return "Routes"
+        case .bridge: return "Ponts"
+        case .tunnel: return "Tunnels"
+        case .motorway: return "Autoroutes"
+        case .roundabout: return "Giratoires"
+        case .trafficLight: return "Feux"
+        }
+    }
+
+    /// The piece of map drawn on the tile, as in the legend.
+    var picture: LegendPicture {
+        switch self {
+        case .street: return .street
+        case .bridge: return .bridge
+        case .tunnel: return .tunnel
+        case .motorway: return .motorway
+        case .roundabout: return .roundabout
+        case .trafficLight: return .trafficLight
+        }
+    }
+}
+
+extension MapKind {
+    var title: String {
+        switch self {
+        case .river: return "Rivière"
+        case .coast: return "Côte"
+        case .bay: return "Baie"
+        case .lakes: return "Lacs"
+        }
+    }
 }
 
 /// Difficulty chosen in the settings, applied when a new game starts.
@@ -62,7 +118,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
             rules.pinsPerMinutePerHouse = 0.8
             rules.overflowDelay = 45
             rules.startingStock = 30
-            rules.dailyStock = 5
+            rules.dailyStock = 6
         }
         return rules
     }
@@ -70,14 +126,6 @@ enum Difficulty: String, CaseIterable, Identifiable {
     static var current: Difficulty {
         Difficulty(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .normal
     }
-}
-
-/// How a road segment is drawn.
-enum RoadStyle: Sendable {
-    case street
-    case motorway
-    case bridge
-    case tunnel
 }
 
 extension Reward {
@@ -88,7 +136,7 @@ extension Reward {
         case .trafficLights(let count): return count > 1 ? "\(count) feux" : "1 feu"
         case .bridges(let count): return count > 1 ? "\(count) ponts" : "1 pont"
         case .tunnels(let count): return count > 1 ? "\(count) tunnels" : "1 tunnel"
-        case .motorway(let count): return "\(count) tronçons d'autoroute"
+        case .motorway(let count): return count > 1 ? "\(count) autoroutes" : "1 autoroute"
         }
     }
 
@@ -99,7 +147,7 @@ extension Reward {
         case .trafficLights: return "À poser sur un carrefour : alternance par phases, utile quand le trafic est dense."
         case .bridges: return "Pour franchir l'eau en ligne droite, jusqu'à 4 cases."
         case .tunnels: return "Pour traverser une montagne en ligne droite."
-        case .motorway: return "Routes à 90 km/h, pour relier vite les quartiers éloignés."
+        case .motorway: return "Une voie rapide surélevée à 90 km/h, droite ou un peu courbe, qui passe au-dessus de tout entre deux cases (3 à 10 cases d'écart)."
         }
     }
 }
@@ -113,7 +161,7 @@ final class GameModel {
     var isRunning = true
     /// Simulated seconds per real second.
     var speed: Double = 1
-    /// Build tool: strokes make motorway instead of streets.
+    /// Build tool: a stroke makes a raised motorway instead of streets.
     var buildsMotorway = false
     /// Junction chosen with the Equip tool, waiting for the player's choice.
     var isEquipDialogPresented = false
@@ -122,15 +170,15 @@ final class GameModel {
     private(set) var seed: UInt64
     private(set) var decor = MapDecor.empty
     private(set) var snapshot: SimulationSnapshot?
-    private(set) var roads: [RoadSegment] = []
-    /// Drawing style of each road, in the order of `roads`.
-    private(set) var roadStyles: [RoadStyle] = []
+    /// Shapes of the roads, and where the cars are drawn on them.
+    private(set) var roadGeometry = RoadGeometry.empty
     private(set) var inventory = Inventory()
     private(set) var offeredRewards: [Reward] = []
     private(set) var equipTarget: GridPoint?
     private(set) var equipTargetControl: JunctionControl?
-    private(set) var geometry = NetworkGeometry.empty
     private(set) var draft = RoadPlan.empty
+    /// The motorway being drawn, while the finger moves.
+    private(set) var motorwayDraft: MotorwayPlan?
     private(set) var stock = 0
     private(set) var houseStatuses: [HouseStatus] = []
     private(set) var destinationStatuses: [DestinationStatus] = []
@@ -138,6 +186,8 @@ final class GameModel {
     private(set) var day = 1
     private(set) var week = 1
     private(set) var dayOfWeek = 1
+    /// How far the current week has gone, from 0 to 1 (the week clock).
+    private(set) var weekProgress = 0.0
     private(set) var phase = GamePhase.playing
     private(set) var bestScore = 0
     /// True when the game that just ended beat the previous best score.
@@ -157,6 +207,8 @@ final class GameModel {
     @ObservationIgnored private var session: GameSession
     @ObservationIgnored private var accumulator = 0.0
     @ObservationIgnored private var draftCells: [GridPoint] = []
+    /// Points crossed by the finger while drawing a motorway, in metres: they set its bend.
+    @ObservationIgnored private var motorwayTrace: [(x: Double, y: Double)] = []
     @ObservationIgnored private var lastPanTranslation = CGSize.zero
     @ObservationIgnored private var zoomAtPinchStart: Double?
     @ObservationIgnored private var isDragging = false
@@ -180,10 +232,12 @@ final class GameModel {
         self.session = session
         self.map = session.map
         self.seed = seed
-        self.camera = MapCamera(
+        var camera = MapCamera(
             worldWidth: Double(terrain.width) * RoadNetwork.cellSize,
             worldHeight: Double(terrain.height) * RoadNetwork.cellSize
         )
+        camera.setFocus(area: session.map.playArea)
+        self.camera = camera
         bestScore = UserDefaults.standard.integer(forKey: Self.bestScoreKey)
         if let record, record.steps > 0 || !record.actions.isEmpty {
             pendingResume = record
@@ -203,6 +257,7 @@ final class GameModel {
             worldWidth: Double(terrain.width) * RoadNetwork.cellSize,
             worldHeight: Double(terrain.height) * RoadNetwork.cellSize
         )
+        camera.setFocus(area: session.map.playArea)
         isNewBest = false
         isRunning = true
         pendingResume = nil
@@ -272,6 +327,7 @@ final class GameModel {
         networkChanged()
         refreshGameState()
         snapshot = session.simulation.snapshot()
+        camera.setFocus(area: map.playArea)
         lastSavedStep = session.stepCount
         soundsArmed = true
     }
@@ -282,6 +338,8 @@ final class GameModel {
         accumulator = 0
         draft = .empty
         draftCells = []
+        motorwayDraft = nil
+        motorwayTrace = []
         networkChanged()
         refreshGameState()
         snapshot = session.simulation.snapshot()
@@ -295,7 +353,13 @@ final class GameModel {
         let previousBuildings = map.houses.count + map.destinations.count
         let wasOverflowing = isOverflowing
         let previousPhase = phase
-        if session.map.houses.count != map.houses.count || session.map.destinations.count != map.destinations.count {
+        if session.map.houses.count != map.houses.count || session.map.destinations.count != map.destinations.count
+            || session.map.playArea != map.playArea {
+            // A new week opens more of the map: the view widens to show it all (not while a
+            // saved game is replayed: the view is set once it is done).
+            if session.map.playArea != map.playArea && pendingResume == nil {
+                camera.setFocus(area: session.map.playArea)
+            }
             map = session.map
             updateScenery()
             colorByDestination = buildingColors()
@@ -308,11 +372,13 @@ final class GameModel {
         stock = session.stock
         inventory = session.inventory
         offeredRewards = session.offeredRewards
-        if inventory.motorwayTiles == 0 { buildsMotorway = false }
+        if inventory.motorways == 0 { buildsMotorway = false }
         score = session.score
         day = session.day
         week = session.week
         dayOfWeek = session.dayOfWeek
+        let days = session.time / max(session.rules.dayLength, 1)
+        weekProgress = days.truncatingRemainder(dividingBy: 7) / 7
         if phase != session.phase {
             phase = session.phase
             if phase == .over {
@@ -334,6 +400,8 @@ final class GameModel {
     private func gameEnded() {
         draft = .empty
         draftCells = []
+        motorwayDraft = nil
+        motorwayTrace = []
         save()
         if score > bestScore {
             bestScore = score
@@ -343,32 +411,28 @@ final class GameModel {
     }
 
     private func networkChanged() {
-        let network = session.simulation.network
-        roads = network.roadSegments
-        var bridges = Set<RoadSegment>()
-        var tunnels = Set<RoadSegment>()
-        for crossing in session.crossings {
-            for segment in crossing.segments {
-                if crossing.kind == .bridge { bridges.insert(segment) } else { tunnels.insert(segment) }
-            }
+        var buildings = Set(session.map.houses.map(\.point))
+        for destination in session.map.destinations {
+            buildings.insert(destination.point)
         }
-        roadStyles = roads.map { (segment: RoadSegment) -> RoadStyle in
-            if bridges.contains(segment) { return RoadStyle.bridge }
-            if tunnels.contains(segment) { return RoadStyle.tunnel }
-            return network.kind(of: segment) == .motorway ? RoadStyle.motorway : RoadStyle.street
-        }
-        geometry = NetworkGeometry(network: network)
+        roadGeometry = RoadGeometry(
+            network: session.simulation.network,
+            crossings: session.crossings,
+            motorways: session.motorways,
+            terrain: session.map.terrain,
+            buildings: buildings
+        )
         stock = session.stock
         inventory = session.inventory
         updateScenery()
     }
 
-    /// Hides the trees under the roads and the buildings.
+    /// Hides the trees under the streets and the buildings (the motorways pass above them).
     private func updateScenery() {
         var buildings = Set<GridPoint>()
         for house in map.houses { buildings.insert(house.point) }
-        for destination in map.destinations { buildings.insert(destination.point) }
-        decor.updateTrees(roads: roads, buildings: buildings)
+        for destination in map.destinations { buildings.formUnion(destination.cells) }
+        decor.updateTrees(roads: roadGeometry.streetSegments, buildings: buildings)
     }
 
     private func buildingColors() -> [Int: Int] {
@@ -427,6 +491,13 @@ final class GameModel {
         switch tool {
         case .equip:
             return
+        case .build where buildsMotorway:
+            // A motorway goes from the cell where the finger started to the cell under it; the
+            // farthest point of the stroke from the straight line sets its bulge.
+            let first = cell(at: start, viewSize: viewSize)
+            let current = cell(at: location, viewSize: viewSize)
+            motorwayTrace.append(camera.toWorld(Double(location.x), Double(location.y), viewWidth: Double(viewSize.width), viewHeight: Double(viewSize.height)))
+            motorwayDraft = session.planMotorway(from: first, to: current, bend: bend(from: first, to: current))
         case .build:
             if draftCells.isEmpty {
                 draftCells = [cell(at: start, viewSize: viewSize)]
@@ -434,11 +505,11 @@ final class GameModel {
             let current = cell(at: location, viewSize: viewSize)
             guard let last = draftCells.last, current != last else { return }
             draftCells.append(contentsOf: CellPath.between(last, current).dropFirst())
-            draft = session.plan(cells: draftCells, kind: buildsMotorway ? .motorway : .street)
+            draft = session.plan(cells: draftCells)
         case .erase:
             let world = camera.toWorld(Double(location.x), Double(location.y), viewWidth: Double(viewSize.width), viewHeight: Double(viewSize.height))
             let radius = RoadNetwork.cellSize * 0.35
-            if let segment = RoadPlanner.segment(near: world.x, world.y, in: session.simulation.network, radius: radius),
+            if let segment = session.road(near: world.x, world.y, radius: radius),
                session.erase(segment) {
                 eraseFeedback += 1
                 SoundPlayer.shared.play(.erase)
@@ -453,8 +524,44 @@ final class GameModel {
         }
     }
 
+    /// Bulge of a motorway from `start` to `end`, in cells, from the farthest point of the
+    /// stroke from the straight line between their centres, on the side of (dy, -dx) as in
+    /// `Motorway`.
+    private func bend(from start: GridPoint, to end: GridPoint) -> Double {
+        let a = RoadNetwork.worldPosition(of: start)
+        let b = RoadNetwork.worldPosition(of: end)
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let length = (dx * dx + dy * dy).squareRoot()
+        guard length > 1 else { return 0 }
+        var farthest = 0.0
+        for trace in motorwayTrace {
+            // Only the points between the two ends, along the line.
+            let along = ((trace.x - a.x) * dx + (trace.y - a.y) * dy) / (length * length)
+            guard along > 0.1 && along < 0.9 else { continue }
+            let offset = ((trace.x - a.x) * dy - (trace.y - a.y) * dx) / length
+            if abs(offset) > abs(farthest) { farthest = offset }
+        }
+        return farthest / RoadNetwork.cellSize
+    }
+
     func dragEnded() {
         isDragging = false
+        if tool == .build && buildsMotorway {
+            if !strokeCancelled, let plan = motorwayDraft {
+                if plan.isBuildable && session.build(plan.motorway) {
+                    buildFeedback += 1
+                    SoundPlayer.shared.play(.build)
+                    networkChanged()
+                    save()
+                } else if plan.motorway.a != plan.motorway.b {
+                    blockedFeedback += 1
+                    SoundPlayer.shared.play(.blocked)
+                }
+            }
+            motorwayDraft = nil
+            motorwayTrace = []
+        }
         if tool == .build && !strokeCancelled && !draft.segments.isEmpty {
             let built = session.build(draft)
             if built > 0 {
@@ -516,6 +623,8 @@ final class GameModel {
             strokeCancelled = true
             draft = .empty
             draftCells = []
+            motorwayDraft = nil
+            motorwayTrace = []
         }
         let start = zoomAtPinchStart ?? camera.zoom
         camera.setZoom(start * magnification, viewWidth: Double(viewSize.width), viewHeight: Double(viewSize.height))
@@ -537,6 +646,51 @@ final class GameModel {
         return GridPoint(Int((world.x / size).rounded(.down)), Int((world.y / size).rounded(.down)))
     }
 
+    // MARK: - Inventory bar
+
+    func count(of item: InventoryItem) -> Int {
+        switch item {
+        case .street: return stock
+        case .bridge: return inventory.bridges
+        case .tunnel: return inventory.tunnels
+        case .motorway: return inventory.motorways
+        case .roundabout: return inventory.roundabouts
+        case .trafficLight: return inventory.trafficLights
+        }
+    }
+
+    /// True when the item's tile is the current way of building or equipping.
+    func isSelected(_ item: InventoryItem) -> Bool {
+        switch item {
+        case .street: return tool == .build && !buildsMotorway
+        case .motorway: return tool == .build && buildsMotorway
+        case .roundabout, .trafficLight: return tool == .equip
+        case .bridge, .tunnel: return false
+        }
+    }
+
+    /// A tap on a tile: streets (bridges and tunnels come with them) or motorways with the
+    /// Build tool, junction equipment with the Equip tool.
+    func select(_ item: InventoryItem) {
+        switch item {
+        case .street, .bridge, .tunnel:
+            tool = .build
+            buildsMotorway = false
+        case .motorway:
+            guard inventory.motorways > 0 else { return }
+            buildsMotorway = !(tool == .build && buildsMotorway)
+            tool = .build
+        case .roundabout, .trafficLight:
+            tool = .equip
+            buildsMotorway = false
+        }
+    }
+
+    func select(_ newTool: MapTool) {
+        tool = newTool
+        if newTool != .build { buildsMotorway = false }
+    }
+
     // MARK: - Texts
 
     var vehicleCount: Int { snapshot?.vehicles.count ?? 0 }
@@ -547,22 +701,50 @@ final class GameModel {
     var isOverflowing: Bool { destinationStatuses.contains { $0.overflowProgress != nil } }
 
     var draftText: String? {
-        guard tool == .build, !draft.segments.isEmpty || draft.reason != nil else { return nil }
+        guard tool == .build else { return nil }
+        if let plan = motorwayDraft {
+            let span = plan.motorway.span
+            var text = "Autoroute de \(String(format: "%.1f", span)) cases"
+            switch plan.reason {
+            case .motorwayLength: text += " · de 3 à 10 cases d'écart"
+            case .terrain: text += " · chaque bout doit être sur la terre"
+            case .building: text += " · pas sur un bâtiment"
+            case .outsideMap: text += " · hors de la zone ouverte"
+            case .alreadyBuilt: text += " · elle existe déjà"
+            case .noStock: text += " · plus d'autoroute en stock"
+            default: break
+            }
+            return text
+        }
+        guard !draft.segments.isEmpty || draft.reason != nil else { return nil }
         var text = "\(draft.cost) tronçon\(draft.cost > 1 ? "s" : "")"
-        if draft.kind == .motorway { text += " d'autoroute" }
         switch draft.reason {
         case .terrain: text += " · il faut un pont ou un tunnel"
-        case .building: text += " · un bâtiment n'a qu'un accès"
+        case .building: text += " · un bâtiment n'a qu'un accès (l'entrée, pour une destination)"
         case .crossing: text += " · croisement de diagonales impossible"
         case .noStock: text += " · plus de tronçons"
-        case .outsideMap: text += " · hors de la carte"
-        case .crookedCrossing: text += " · un pont ou un tunnel va tout droit"
-        case .crossingTooLong: text += " · pont ou tunnel trop long (4 cases au plus)"
+        case .outsideMap: text += " · hors de la zone ouverte"
+        case .crookedCrossing: text += " · un pont va tout droit, un tunnel ne revient pas sur lui-même"
+        case .crossingTooLong: text += " · trop long (pont \(RoadPlanner.maxBridgeCells) cases, tunnel \(RoadPlanner.maxTunnelCells) au plus)"
         case .unfinishedCrossing: text += " · termine le pont ou le tunnel sur la terre"
+        case .motorwayLength, .alreadyBuilt: break
         case nil: break
         }
         if draft.bridgesUsed > 0 { text += " · \(draft.bridgesUsed) pont\(draft.bridgesUsed > 1 ? "s" : "")" }
         if draft.tunnelsUsed > 0 { text += " · \(draft.tunnelsUsed) tunnel\(draft.tunnelsUsed > 1 ? "s" : "")" }
         return text
+    }
+}
+
+extension MapCamera {
+    /// Fits the view to an area of cells.
+    mutating func setFocus(area: CellRect) {
+        let cell = RoadNetwork.cellSize
+        setFocus(
+            minX: Double(area.minX) * cell,
+            minY: Double(area.minY) * cell,
+            width: Double(area.width) * cell,
+            height: Double(area.height) * cell
+        )
     }
 }

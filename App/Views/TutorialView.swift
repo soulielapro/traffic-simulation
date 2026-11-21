@@ -19,26 +19,26 @@ struct TutorialPage: Sendable {
     static let all: [TutorialPage] = [
         TutorialPage(
             title: "Relie les maisons",
-            text: "Les voitures partent des maisons et vont se garer dans la destination de la même couleur. Trace une route entre les deux.",
+            text: "Les voitures partent des maisons et vont se garer dans la destination de la même couleur. Trace une route de la maison jusqu'à l'entrée de la destination, côté parking.",
             picture: .tutorialConnect,
             symbol: "house.fill"
         ),
         TutorialPage(
             title: "Surveille les pins",
-            text: "Chaque pin plein est une demande qui attend une voiture ; il devient creux quand une voiture part. À 8 pins pleins, un anneau rouge se referme : relie plus de maisons ou dégage les bouchons avant qu'il ne se ferme. Les points rouges au-dessus d'une maison signalent des voitures bloquées.",
+            text: "Chaque pin blanc sur le toit d'une destination est une demande qui attend une voiture ; il n'a plus qu'un contour quand une voiture part. À 8 pins blancs, un grand repère rouge s'affiche et un anneau se referme : relie plus de maisons ou dégage les bouchons avant qu'il ne se ferme. Les points rouges au-dessus d'une maison signalent des voitures bloquées.",
             picture: .tutorialDemand,
             symbol: "mappin"
         ),
         TutorialPage(
             title: "Dessine avec le doigt",
-            text: "Avec l'outil Construire, glisse de case en case. Chaque case coûte un tronçon ; tu en reçois chaque jour. L'outil Effacer rend les tronçons, Déplacer fait glisser la carte, et deux doigts zooment.",
+            text: "Avec l'outil Construire (le crayon, à droite), glisse de case en case, dans le cadre en pointillé. Chaque case coûte un tronçon ; tu en reçois chaque jour. L'eau se franchit avec un pont, une colline avec un tunnel. La gomme rend les tronçons, et deux doigts zooment.",
             picture: .tutorialDraw,
             symbol: "hand.draw",
             showsFinger: true
         ),
         TutorialPage(
             title: "Évite les bouchons",
-            text: "Le trafic est simulé voiture par voiture : un carrefour saturé bloque tout le quartier. Chaque semaine, choisis une récompense (giratoire, feux, pont, autoroute…) et place-la avec l'outil Équiper.",
+            text: "Le trafic est simulé voiture par voiture : un carrefour saturé bloque tout le quartier. Quand l'horloge de la semaine a fait le tour, la carte s'agrandit et tu choisis une récompense (giratoire, feux, pont, autoroute surélevée…). Tes stocks sont en bas : touche une tuile pour l'utiliser.",
             picture: .tutorialJunction,
             symbol: "car.fill"
         ),

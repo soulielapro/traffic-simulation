@@ -97,6 +97,9 @@ public struct RoadSegment: Hashable, Sendable, Codable, CustomStringConvertible 
     }
 
     public var isDiagonal: Bool { a.x != b.x && a.y != b.y }
+    /// True for a long link between cells that are not neighbours (a motorway, see
+    /// `RoadNetwork.addLink`).
+    public var isLink: Bool { !a.isAdjacent(to: b) }
     public var description: String { "\(a)-\(b)" }
 }
 
@@ -166,9 +169,32 @@ public struct RoadNetwork: Sendable {
             }
         }
 
+        appendRoad(from: a, to: b, length: a.distance(to: b) * Self.cellSize, kind: kind)
+    }
+
+    /// Adds a long two-lane road between two cells that need not be neighbours: a raised
+    /// motorway that passes over everything between its two ends and meets other roads only
+    /// there. `length` is its real length in metres (a curved link is longer than the straight
+    /// line between its ends, which is the least it can be). The terrain is not checked between
+    /// the ends.
+    public mutating func addLink(from a: GridPoint, to b: GridPoint, length: Double, kind: RoadKind = .motorway) throws {
+        guard a != b else { throw RoadNetworkError.notAdjacent(a, b) }
+        if let map {
+            for point in [a, b] {
+                guard map.contains(point) else { throw RoadNetworkError.outsideMap(point) }
+                guard map[point] == .land else { throw RoadNetworkError.blockedTerrain(point) }
+            }
+        }
+        guard laneIndex[LaneKey(from: a, to: b)] == nil else {
+            throw RoadNetworkError.roadAlreadyExists(a, b)
+        }
+        appendRoad(from: a, to: b, length: max(length, a.distance(to: b) * Self.cellSize), kind: kind)
+    }
+
+    /// The two lanes of a new road, after the checks.
+    private mutating func appendRoad(from a: GridPoint, to b: GridPoint, length: Double, kind: RoadKind) {
         let nodeA = node(at: a)
         let nodeB = node(at: b)
-        let length = a.distance(to: b) * Self.cellSize
         let forward = LaneID(lanes.count)
         let backward = LaneID(lanes.count + 1)
         lanes.append(Lane(id: forward, from: nodeA, to: nodeB, length: length, kind: kind, reverse: backward))

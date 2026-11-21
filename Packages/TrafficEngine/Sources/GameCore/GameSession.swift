@@ -7,15 +7,15 @@ public struct Inventory: Sendable, Equatable, Codable {
     public var trafficLights: Int
     public var bridges: Int
     public var tunnels: Int
-    /// Motorway tiles: one per motorway segment on land.
-    public var motorwayTiles: Int
+    /// Raised motorways, each one between two cells (see `Motorway`).
+    public var motorways: Int
 
-    public init(roundabouts: Int = 0, trafficLights: Int = 0, bridges: Int = 0, tunnels: Int = 0, motorwayTiles: Int = 0) {
+    public init(roundabouts: Int = 0, trafficLights: Int = 0, bridges: Int = 0, tunnels: Int = 0, motorways: Int = 0) {
         self.roundabouts = roundabouts
         self.trafficLights = trafficLights
         self.bridges = bridges
         self.tunnels = tunnels
-        self.motorwayTiles = motorwayTiles
+        self.motorways = motorways
     }
 }
 
@@ -30,7 +30,7 @@ public enum Reward: Sendable, Equatable, Hashable {
 
     /// Every reward that can be offered, in a fixed order.
     public static let pool: [Reward] = [
-        .roundabouts(1), .trafficLights(2), .bridges(2), .tunnels(1), .motorway(8), .roadTiles(15),
+        .roundabouts(1), .trafficLights(2), .bridges(2), .tunnels(1), .motorway(1), .roadTiles(15),
     ]
 }
 
@@ -73,13 +73,24 @@ public struct GameRules: Sendable, Equatable, Codable {
     public var houseInterval: Double
     /// Days at the start of which a new colour appears (a destination and two houses).
     public var newColorDays: [Int]
+    /// Most houses in a neighbourhood: beyond, a new neighbourhood starts.
+    public var neighbourhoodSize: Int
+    /// A colour gets one more destination on this day, then every `extraDestinationInterval`
+    /// days (0: never): the colour with the most houses per destination.
+    public var firstExtraDestinationDay: Int
+    public var extraDestinationInterval: Int
+    /// Size in cells of the area open to building at the start (in the middle of the map), and
+    /// how much wider and taller it gets every week, up to the whole map.
+    public var startingAreaWidth: Int
+    public var startingAreaHeight: Int
+    public var areaGrowthPerWeek: Int
 
     public init(
         dayLength: Double = 120,
         startingStock: Int = 35,
-        dailyStock: Int = 6,
+        dailyStock: Int = 8,
         weeklyStock: Int = 20,
-        startingInventory: Inventory = Inventory(roundabouts: 1, bridges: 1),
+        startingInventory: Inventory = Inventory(roundabouts: 1, bridges: 2),
         carsPerHouse: Int = 2,
         pinsPerMinutePerHouse: Double = 0.6,
         minimumDemandHouses: Int = 2,
@@ -90,7 +101,13 @@ public struct GameRules: Sendable, Equatable, Codable {
         parkingTime: Double = 4,
         spawnsBuildings: Bool = true,
         houseInterval: Double = 45,
-        newColorDays: [Int] = [2, 4, 7]
+        newColorDays: [Int] = [2, 5, 9, 15, 22],
+        neighbourhoodSize: Int = 6,
+        firstExtraDestinationDay: Int = 8,
+        extraDestinationInterval: Int = 6,
+        startingAreaWidth: Int = 20,
+        startingAreaHeight: Int = 14,
+        areaGrowthPerWeek: Int = 2
     ) {
         self.dayLength = dayLength
         self.startingStock = startingStock
@@ -108,6 +125,18 @@ public struct GameRules: Sendable, Equatable, Codable {
         self.spawnsBuildings = spawnsBuildings
         self.houseInterval = houseInterval
         self.newColorDays = newColorDays
+        self.neighbourhoodSize = neighbourhoodSize
+        self.firstExtraDestinationDay = firstExtraDestinationDay
+        self.extraDestinationInterval = extraDestinationInterval
+        self.startingAreaWidth = startingAreaWidth
+        self.startingAreaHeight = startingAreaHeight
+        self.areaGrowthPerWeek = areaGrowthPerWeek
+    }
+
+    /// The area open to building during a week, in the middle of a map of the given size.
+    public func playArea(week: Int, mapWidth: Int, mapHeight: Int) -> CellRect {
+        let growth = max(0, week - 1) * max(0, areaGrowthPerWeek)
+        return CellRect(width: startingAreaWidth + growth, height: startingAreaHeight + growth, centredIn: mapWidth, mapHeight)
     }
 }
 
@@ -122,6 +151,8 @@ public struct DestinationStatus: Sendable, Equatable {
     public var pins: Int { waiting + onTheWay }
     /// How far the overflow countdown has run, from 0 to 1; nil when it is not running.
     public let overflowProgress: Double?
+    /// Cars parked in its car park (they drive home after `GameRules.parkingTime`).
+    public let parked: Int
 }
 
 /// State of a house, for the screen.
@@ -131,6 +162,8 @@ public struct HouseStatus: Sendable, Equatable {
     public let carsAway: Int
     /// Trips waiting to leave (no room yet, or no road).
     public let waitingTrips: Int
+    /// Cars at home, ready to leave (parked in front of the house).
+    public let carsAtHome: Int
 }
 
 public enum GamePhase: Sendable, Equatable {
@@ -143,6 +176,11 @@ public enum GamePhase: Sendable, Equatable {
 
 /// A game in progress: the map and its buildings, the traffic simulation on the roads the
 /// player has built, the stock of road tiles, the demands and the score.
+///
+/// The game starts in the middle of the map; every week opens more of it. Colours arrive over
+/// the days, each with a destination; colours with many houses get more destinations later.
+/// Houses grow in neighbourhoods, often away from their destinations and mixed with the other
+/// colours.
 ///
 /// Destinations ask for visits ("pins"). For each pin, a car leaves the nearest house of the
 /// same colour that has a car at home and a road to the destination; it parks, then drives back
@@ -158,6 +196,8 @@ public final class GameSession {
     public private(set) var offeredRewards: [Reward] = []
     /// Bridges and tunnels built, to draw them and to erase each one as a whole.
     public private(set) var crossings: [Crossing] = []
+    /// Motorways built.
+    public private(set) var motorways: [Motorway] = []
     public private(set) var score = 0
     public private(set) var phase = GamePhase.playing
     /// Segments built since the start (used to trigger feedback on screen).
@@ -178,6 +218,12 @@ public final class GameSession {
     private var rewardedWeek = 1
     private var nextHouseTime: Double
     private var startedColors = 0
+    private var extraDestinations = 0
+    /// When a new colour or an extra destination found no room, the next try (the play area
+    /// grows, roads get erased).
+    private var nextDestinationAttempt = 0.0
+    /// Cells under a motorway, where no building may appear.
+    private var motorwayCells = Set<GridPoint>()
 
     private struct HouseState {
         let house: House
@@ -201,7 +247,13 @@ public final class GameSession {
     ///     they appear as days go by when `rules.spawnsBuildings` is true).
     public init(map: GameMap, rules: GameRules = GameRules(), seed: UInt64 = 1) {
         self.rules = rules
-        self.map = GameMap(terrain: map.terrain, houses: [], destinations: [])
+        self.map = GameMap(
+            terrain: map.terrain,
+            houses: [],
+            destinations: [],
+            river: map.river,
+            playArea: rules.playArea(week: 1, mapWidth: map.width, mapHeight: map.height)
+        )
         self.stock = rules.startingStock
         self.inventory = rules.startingInventory
         self.random = SeededGenerator(seed: seed ^ 0x5EED_0F_6A3E)
@@ -253,17 +305,66 @@ public final class GameSession {
 
     // MARK: - Building roads
 
-    /// What a stroke along these cells would build, as a street or a motorway.
-    public func plan(cells: [GridPoint], kind: RoadKind = .street) -> RoadPlan {
+    /// What a stroke along these cells would build (streets, bridges and tunnels).
+    public func plan(cells: [GridPoint]) -> RoadPlan {
         RoadPlanner.plan(
             cells: cells,
             map: map,
             network: simulation.network,
-            stock: kind == .motorway ? inventory.motorwayTiles : stock,
-            kind: kind,
+            stock: stock,
             bridges: inventory.bridges,
             tunnels: inventory.tunnels
         )
+    }
+
+    /// What a motorway stroke from `start` to `end`, bulging by `bend` cells, would build.
+    public func planMotorway(from start: GridPoint, to end: GridPoint, bend: Double) -> MotorwayPlan {
+        RoadPlanner.planMotorway(from: start, to: end, bend: bend, map: map, network: simulation.network, available: inventory.motorways)
+    }
+
+    /// Builds a motorway (one from the inventory). Returns false when it cannot be built.
+    @discardableResult
+    public func build(_ motorway: Motorway) -> Bool {
+        guard phase == .playing else { return false }
+        let check = RoadPlanner.planMotorway(
+            from: motorway.a, to: motorway.b, bend: 0, map: map, network: simulation.network, available: inventory.motorways
+        )
+        guard check.isBuildable else { return false }
+        do {
+            try simulation.addLink(from: motorway.a, to: motorway.b, length: motorway.length, kind: .motorway)
+        } catch {
+            return false
+        }
+        inventory.motorways -= 1
+        motorways.append(motorway)
+        updateMotorwayCells()
+        builtSegments += 1
+        record.actions.append(RecordedAction(step: stepCount, action: .buildMotorway(motorway)))
+        return true
+    }
+
+    private func updateMotorwayCells() {
+        var cells = Set<GridPoint>()
+        for motorway in motorways {
+            cells.formUnion(motorway.coveredCells)
+        }
+        motorwayCells = cells
+    }
+
+    /// The road under a point (in metres) within `radius` metres: a motorway first (it is drawn
+    /// above the streets), otherwise the nearest street.
+    public func road(near x: Double, _ y: Double, radius: Double) -> RoadSegment? {
+        var best: Motorway?
+        var bestDistance = radius
+        for motorway in motorways {
+            let distance = motorway.distance(toX: x, y: y)
+            if distance <= bestDistance {
+                bestDistance = distance
+                best = motorway
+            }
+        }
+        if let best { return best.segment }
+        return RoadPlanner.segment(near: x, y, in: simulation.network, radius: radius)
     }
 
     /// Builds the segments of a plan; returns how many were built.
@@ -293,11 +394,7 @@ public final class GameSession {
                 builtCrossings.insert(crossingIndex)
                 crossings.append(plan.crossings[crossingIndex])
             } else if crossingIndex == nil {
-                if plan.kind == .motorway {
-                    guard inventory.motorwayTiles > 0 else { break }
-                } else {
-                    guard stock > 0 else { break }
-                }
+                guard stock > 0 else { break }
             }
             do {
                 try simulation.addRoad(from: segment.a, to: segment.b, kind: plan.kind)
@@ -305,7 +402,7 @@ public final class GameSession {
                 break
             }
             if crossingIndex == nil {
-                if plan.kind == .motorway { inventory.motorwayTiles -= 1 } else { stock -= 1 }
+                stock -= 1
             }
             count += 1
         }
@@ -317,10 +414,22 @@ public final class GameSession {
     }
 
     /// Erases a road segment and gives its tile back. Erasing part of a bridge or a tunnel
-    /// erases all of it and gives the bridge or tunnel back.
+    /// erases all of it and gives the bridge or tunnel back; erasing a motorway gives it back.
     @discardableResult
     public func erase(_ segment: RoadSegment) -> Bool {
         guard phase == .playing, let kind = simulation.network.kind(of: segment) else { return false }
+        if let index = motorways.firstIndex(where: { $0.segment == segment }) {
+            do {
+                try simulation.removeRoad(from: segment.a, to: segment.b)
+            } catch {
+                return false
+            }
+            motorways.remove(at: index)
+            updateMotorwayCells()
+            inventory.motorways += 1
+            record.actions.append(RecordedAction(step: stepCount, action: .erase(segment)))
+            return true
+        }
         if let index = crossings.firstIndex(where: { $0.segments.contains(segment) }) {
             let crossing = crossings.remove(at: index)
             for part in crossing.segments {
@@ -335,7 +444,7 @@ public final class GameSession {
         } catch {
             return false
         }
-        if kind == .motorway { inventory.motorwayTiles += 1 } else { stock += 1 }
+        if kind == .motorway { inventory.motorways += 1 } else { stock += 1 }
         record.actions.append(RecordedAction(step: stepCount, action: .erase(segment)))
         return true
     }
@@ -386,7 +495,7 @@ public final class GameSession {
         case .trafficLights(let count): inventory.trafficLights += count
         case .bridges(let count): inventory.bridges += count
         case .tunnels(let count): inventory.tunnels += count
-        case .motorway(let count): inventory.motorwayTiles += count
+        case .motorway(let count): inventory.motorways += count
         }
         offeredRewards = []
         phase = .playing
@@ -418,6 +527,7 @@ public final class GameSession {
     private func apply(_ action: PlayerAction) {
         switch action {
         case .build(let plan): build(plan)
+        case .buildMotorway(let motorway): build(motorway)
         case .erase(let segment): erase(segment)
         case .equip(let control, let point): equip(control, at: point)
         case .chooseReward(let index): chooseReward(index)
@@ -458,13 +568,25 @@ public final class GameSession {
             if let since = state.overflowSince {
                 progress = min(1, (time - since) / max(rules.overflowDelay, 0.001))
             }
-            return DestinationStatus(destination: state.destination, waiting: state.unassigned, onTheWay: state.enRoute, overflowProgress: progress)
+            let parked = returns.filter { $0.from == state.node }.count
+            return DestinationStatus(
+                destination: state.destination,
+                waiting: state.unassigned,
+                onTheWay: state.enRoute,
+                overflowProgress: progress,
+                parked: parked
+            )
         }
     }
 
     public var houseStatuses: [HouseStatus] {
         houseStates.map { (state: HouseState) -> HouseStatus in
-            HouseStatus(house: state.house, carsAway: state.carsAway, waitingTrips: simulation.pendingTrips(at: state.node))
+            HouseStatus(
+                house: state.house,
+                carsAway: state.carsAway,
+                waitingTrips: simulation.pendingTrips(at: state.node),
+                carsAtHome: max(0, rules.carsPerHouse - state.carsAway)
+            )
         }
     }
 
@@ -485,6 +607,7 @@ public final class GameSession {
         checkOverflow()
         if phase == .playing && week > rewardedWeek {
             rewardedWeek = week
+            map = map.with(playArea: rules.playArea(week: week, mapWidth: map.width, mapHeight: map.height))
             offerRewards()
         }
     }
@@ -524,17 +647,25 @@ public final class GameSession {
         let growth = min(1 + rules.demandGrowthPerDay * Double(day - 1), max(rules.maximumDemandGrowth, 1))
         for index in destinationStates.indices {
             let color = destinationStates[index].destination.color
-            let houses = houseStates.filter { $0.house.color == color }.count
-            guard houses > 0 else {
+            let houses = houseStates.filter { $0.house.color == color }
+            guard !houses.isEmpty else {
                 destinationStates[index].nextPinTime = time + 10
                 continue
             }
             guard time >= destinationStates[index].nextPinTime else { continue }
             destinationStates[index].unassigned += 1
             let node = destinationStates[index].node
-            let connected = houseStates.filter { $0.house.color == color && simulation.canReach(from: $0.node, to: node) }.count
-            let counted = max(connected, min(houses, rules.minimumDemandHouses))
-            let perMinute = rules.pinsPerMinutePerHouse * Double(counted) * growth
+            // Each connected house shares its demand between the destinations of its colour
+            // that it can reach: a second destination splits the demand, it does not double it.
+            let siblings = destinationStates.filter { $0.destination.color == color }.map(\.node)
+            var connected = 0.0
+            for house in houses where simulation.canReach(from: house.node, to: node) {
+                let reachable = siblings.filter { simulation.canReach(from: house.node, to: $0) }.count
+                connected += 1 / Double(max(reachable, 1))
+            }
+            let minimum = Double(min(houses.count, rules.minimumDemandHouses)) / Double(max(siblings.count, 1))
+            let counted = max(connected, minimum)
+            let perMinute = rules.pinsPerMinutePerHouse * counted * growth
             let interval = 60 / max(perMinute, 0.001)
             destinationStates[index].nextPinTime = time + interval * (0.7 + 0.6 * random.nextUnit())
         }
@@ -585,67 +716,104 @@ public final class GameSession {
     // MARK: - New buildings
 
     private func spawnBuildings() {
-        // A new colour at the start of some days.
+        // A new colour at the start of some days. Without room for its destination, it waits
+        // and tries again a little later.
         let colorsDue = 1 + rules.newColorDays.filter { day >= $0 }.count
-        while startedColors < min(colorsDue, BuildingColor.allCases.count) {
-            startNewColor()
+        while startedColors < min(colorsDue, BuildingColor.allCases.count) && time >= nextDestinationAttempt {
+            if !startNewColor() {
+                nextDestinationAttempt = time + 20
+                break
+            }
         }
-        // A new house every so often, for the colour that has the fewest.
+        // One more destination for a busy colour, every few days.
+        if rules.extraDestinationInterval > 0 && day >= rules.firstExtraDestinationDay {
+            let due = 1 + (day - rules.firstExtraDestinationDay) / rules.extraDestinationInterval
+            while extraDestinations < due && time >= nextDestinationAttempt {
+                guard let color = busiestColor(), spawnDestination(color: color) else {
+                    nextDestinationAttempt = time + 20
+                    break
+                }
+                extraDestinations += 1
+            }
+        }
+        // A new house every so often, for the colour that has the fewest per destination.
         if time >= nextHouseTime {
             nextHouseTime = time + rules.houseInterval * (0.75 + 0.5 * random.nextUnit())
-            let colors = Array(Set(destinationStates.map(\.destination.color))).sorted { $0.rawValue < $1.rawValue }
-            guard !colors.isEmpty else { return }
-            var chosen = colors[0]
-            var fewest = Int.max
-            for color in colors {
-                let count = houseStates.filter { $0.house.color == color }.count
-                if count < fewest {
-                    fewest = count
-                    chosen = color
-                }
+            if let color = quietestColor() {
+                spawnHouse(color: color)
             }
-            spawnHouse(color: chosen)
         }
     }
 
-    private func startNewColor() {
-        guard startedColors < BuildingColor.allCases.count else { return }
+    /// Houses and destinations of each colour in play, in the order of the colours.
+    private func colorCounts() -> [(color: BuildingColor, houses: Int, destinations: Int)] {
+        BuildingColor.allCases.compactMap { (color: BuildingColor) -> (color: BuildingColor, houses: Int, destinations: Int)? in
+            let destinations = destinationStates.filter { $0.destination.color == color }.count
+            guard destinations > 0 else { return nil }
+            let houses = houseStates.filter { $0.house.color == color }.count
+            return (color: color, houses: houses, destinations: destinations)
+        }
+    }
+
+    /// The colour with the most houses per destination (the first one when equal).
+    private func busiestColor() -> BuildingColor? {
+        var best: BuildingColor?
+        var bestRatio = -1.0
+        for entry in colorCounts() {
+            let ratio = Double(entry.houses) / Double(entry.destinations)
+            if ratio > bestRatio {
+                bestRatio = ratio
+                best = entry.color
+            }
+        }
+        return best
+    }
+
+    /// The colour with the fewest houses per destination (the first one when equal).
+    private func quietestColor() -> BuildingColor? {
+        var best: BuildingColor?
+        var bestRatio = Double.infinity
+        for entry in colorCounts() {
+            let ratio = Double(entry.houses) / Double(entry.destinations)
+            if ratio < bestRatio {
+                bestRatio = ratio
+                best = entry.color
+            }
+        }
+        return best
+    }
+
+    /// Places the destination and the first two houses of the next colour. False when there is
+    /// no room for the destination (the colour is not started).
+    @discardableResult
+    private func startNewColor() -> Bool {
+        guard startedColors < BuildingColor.allCases.count else { return false }
         let color = BuildingColor.allCases[startedColors]
+        guard spawnDestination(color: color) else { return false }
         startedColors += 1
-        guard let point = map.spotForDestination(network: simulation.network, random: &random) else { return }
-        addDestination(Destination(point: point, color: color))
         spawnHouse(color: color)
         spawnHouse(color: color)
+        return true
+    }
+
+    @discardableResult
+    private func spawnDestination(color: BuildingColor) -> Bool {
+        guard let destination = map.spotForDestination(color: color, network: simulation.network, avoid: motorwayCells, random: &random) else {
+            return false
+        }
+        addDestination(destination)
+        return true
     }
 
     private func spawnHouse(color: BuildingColor) {
-        let anchor = destinationStates.first { $0.destination.color == color }?.destination.point
-        let targets = anchor.map { roadCells(connectedTo: $0) } ?? []
-        guard let point = map.spotForHouse(near: anchor, joining: targets, network: simulation.network, random: &random) else { return }
+        guard let point = map.spotForHouse(
+            color: color,
+            network: simulation.network,
+            avoid: motorwayCells,
+            neighbourhoodSize: rules.neighbourhoodSize,
+            random: &random
+        ) else { return }
         addHouse(House(point: point, color: color))
-    }
-
-    /// The cells a new road can join to reach `point`: the cells of the roads connected to it,
-    /// or the point itself while it has no road. Sorted, so that the game stays reproducible.
-    private func roadCells(connectedTo point: GridPoint) -> [GridPoint] {
-        let segments = simulation.network.roadSegments
-        var neighbours: [GridPoint: [GridPoint]] = [:]
-        for segment in segments {
-            neighbours[segment.a, default: []].append(segment.b)
-            neighbours[segment.b, default: []].append(segment.a)
-        }
-        var seen: Set<GridPoint> = [point]
-        var queue = [point]
-        var head = 0
-        while head < queue.count {
-            let current = queue[head]
-            head += 1
-            for next in neighbours[current] ?? [] where !seen.contains(next) {
-                seen.insert(next)
-                queue.append(next)
-            }
-        }
-        return queue.sorted()
     }
 
     private func addDestination(_ destination: Destination) {

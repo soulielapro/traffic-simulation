@@ -2,21 +2,22 @@ import SwiftUI
 import GameCore
 import TrafficEngine
 
-/// Draws the game map like a small diorama: scenery, roads, buildings, cars, then the ambience
-/// (drifting cloud shadows, day and night with headlights) and a vignette.
+/// Draws the game map like a small diorama: scenery, roads, buildings, cars, raised motorways,
+/// then the ambience (drifting cloud shadows, day and night with headlights) and a vignette.
+/// The part of the map not yet open to building is shaded.
 struct GameCanvas: View {
     let map: GameMap
     let decor: MapDecor
-    let roads: [RoadSegment]
-    let roadStyles: [RoadStyle]
-    let geometry: NetworkGeometry
+    let roads: RoadGeometry
     let draft: RoadPlan
+    let motorwayDraft: MotorwayPlan?
     let snapshot: SimulationSnapshot?
     let camera: MapCamera
     let colorByDestination: [Int: Int]
     let houseStatuses: [HouseStatus]
     let destinationStatuses: [DestinationStatus]
-    /// Number of waiting demands from which a destination overflows (pins drawn around it).
+    /// Number of waiting demands from which a destination overflows (pins drawn around the
+    /// small destinations of one cell).
     let overflowPins: Int
     let showCongestion: Bool
     let showGrid: Bool
@@ -28,9 +29,8 @@ struct GameCanvas: View {
         let map = self.map
         let decor = self.decor
         let roads = self.roads
-        let roadStyles = self.roadStyles
-        let geometry = self.geometry
         let draft = self.draft
+        let motorwayDraft = self.motorwayDraft
         let snapshot = self.snapshot
         let camera = self.camera
         let colorByDestination = self.colorByDestination
@@ -59,24 +59,25 @@ struct GameCanvas: View {
                 let screen = camera.toScreen(x, y, viewWidth: viewWidth, viewHeight: viewHeight)
                 return CGPoint(x: screen.x, y: screen.y)
             }
+            func screen(_ world: CGPoint) -> CGPoint {
+                point(Double(world.x), Double(world.y))
+            }
             func center(_ cell: GridPoint) -> CGPoint {
                 point((Double(cell.x) + 0.5) * cellSize, (Double(cell.y) + 0.5) * cellSize)
             }
-            /// A rectangle in a cell, in fractions of the cell (0 to 1 from its top-left corner).
-            func cellRect(_ cell: GridPoint, _ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> CGRect {
+            /// The screen rectangle of `columns` x `rows` cells from `cell`.
+            func cellsRect(_ cell: GridPoint, _ columns: Int, _ rows: Int) -> CGRect {
                 let origin = point(Double(cell.x) * cellSize, Double(cell.y) * cellSize)
-                return CGRect(
-                    x: Double(origin.x) + x0 * side,
-                    y: Double(origin.y) + y0 * side,
-                    width: (x1 - x0) * side,
-                    height: (y1 - y0) * side
-                )
+                return CGRect(x: Double(origin.x), y: Double(origin.y), width: Double(columns) * side, height: Double(rows) * side)
             }
             func disc(_ x: Double, _ y: Double, _ radius: Double) -> Path {
                 MapPieces.disc(x, y, radius)
             }
             func polygon(_ points: [CGPoint]) -> Path {
                 MapPieces.polygon(points)
+            }
+            func stroke(_ path: Path, _ color: Color, _ width: Double, cap: CGLineCap = .round, dash: [CGFloat] = []) {
+                MapPieces.stroke(context, path, color, width, cap: cap, dash: dash)
             }
 
             // MARK: Table and land
@@ -121,7 +122,7 @@ struct GameCanvas: View {
                     layer.stroke(shape, with: .color(GameStyle.treeTones[0].opacity(0.7)), lineWidth: max(1, side * 0.06))
                 }
 
-                // Lakes: beach, water in a gradient, deeper middle, foam along the shore, glints.
+                // River and lakes: beach, water in a gradient, deeper middle, foam along the shore, glints.
                 let beach = decor.beach.applying(transform)
                 let water = decor.water.applying(transform)
                 layer.fill(beach, with: .color(GameStyle.sand))
@@ -144,8 +145,16 @@ struct GameCanvas: View {
                     layer.stroke(line, with: .color(.white.opacity(opacity * 0.9)), style: StrokeStyle(lineWidth: max(1, side * 0.03), lineCap: .round))
                 }
 
-                // Mountains: rocky base, then each peak with a lit face, a shaded face and snow.
-                layer.fill(decor.rockBase.applying(transform), with: .color(GameStyle.rockBase.opacity(0.25)))
+                // Hills: a shadow, three green terraces edged with a darker line, trees on the
+                // slopes, then rocky peaks with a lit face, a shaded face and snow on the cores.
+                layer.fill(decor.hillShadow.applying(transform), with: .color(.black.opacity(0.18)))
+                for (index, level) in decor.hillLevels.enumerated() {
+                    let shape = level.applying(transform)
+                    layer.fill(shape, with: .color(GameStyle.hillTones[min(index, GameStyle.hillTones.count - 1)]))
+                    layer.stroke(shape, with: .color(GameStyle.hillEdge.opacity(0.55)), lineWidth: max(0.8, side * 0.03))
+                }
+                layer.fill(decor.hillTrees.applying(transform).offsetBy(dx: side * 0.03, dy: side * 0.05), with: .color(.black.opacity(0.18)))
+                layer.fill(decor.hillTrees.applying(transform), with: .color(GameStyle.treeTones[0]))
                 for peak in decor.peaks {
                     let base = point(peak.x, peak.y)
                     let w = peak.width * scale
@@ -177,14 +186,29 @@ struct GameCanvas: View {
                     layer.fill(canopy.applying(transform), with: .color(GameStyle.treeTones[min(tone, GameStyle.treeTones.count - 1)]))
                 }
                 layer.fill(decor.treeHighlights.applying(transform), with: .color(GameStyle.treeHighlight.opacity(0.55)))
+
+                // The part of the map not yet open: shaded, the open area edged with a dashed line.
+                let area = map.playArea
+                let open = cellsRect(GridPoint(area.minX, area.minY), area.width, area.height)
+                if open.width < mapRect.width - 1 || open.height < mapRect.height - 1 {
+                    var shade = Path(mapRect)
+                    shade.addRect(open)
+                    layer.fill(shade, with: .color(GameStyle.closedArea), style: FillStyle(eoFill: true))
+                    layer.stroke(
+                        Path(roundedRect: open, cornerRadius: side * 0.2),
+                        with: .color(.white.opacity(0.6)),
+                        style: StrokeStyle(lineWidth: max(1, side * 0.04), dash: [CGFloat(side * 0.25), CGFloat(side * 0.18)])
+                    )
+                }
             }
 
-            // Grid dots while building, to aim at cells.
+            // Grid dots while building, to aim at cells (in the open area only).
             if showGrid {
                 var dots = Path()
                 let radius = max(0.8, side * 0.035)
-                for y in 0..<map.height {
-                    for x in 0..<map.width {
+                let area = map.playArea
+                for y in area.minY...area.maxY {
+                    for x in area.minX...area.maxX {
                         let c = center(GridPoint(x, y))
                         dots.addEllipse(in: CGRect(x: Double(c.x) - radius, y: Double(c.y) - radius, width: 2 * radius, height: 2 * radius))
                     }
@@ -192,34 +216,16 @@ struct GameCanvas: View {
                 context.fill(dots, with: .color(.black.opacity(0.13)))
             }
 
-            // MARK: Roads
+            // MARK: Streets
             var roadPaths = MapPieces.RoadPaths()
-            for (index, road) in roads.enumerated() {
-                let style = index < roadStyles.count ? roadStyles[index] : .street
-                let a = center(road.a)
-                let b = center(road.b)
-                switch style {
-                case .street:
-                    roadPaths.streets.move(to: a)
-                    roadPaths.streets.addLine(to: b)
-                case .motorway:
-                    roadPaths.motorways.move(to: a)
-                    roadPaths.motorways.addLine(to: b)
-                case .bridge:
-                    roadPaths.bridges.move(to: a)
-                    roadPaths.bridges.addLine(to: b)
-                case .tunnel:
-                    roadPaths.tunnels.move(to: a)
-                    roadPaths.tunnels.addLine(to: b)
-                    for (end, other) in [(road.a, b), (road.b, a)] where map.terrain.contains(end) && map.terrain[end] == .land {
-                        let c = center(end)
-                        roadPaths.portals.append(CGPoint(x: Double(c.x) + (Double(other.x) - Double(c.x)) * 0.35, y: Double(c.y) + (Double(other.y) - Double(c.y)) * 0.35))
-                    }
-                }
-            }
-            func stroke(_ path: Path, _ color: Color, _ width: Double, cap: CGLineCap = .round, dash: [CGFloat] = []) {
-                MapPieces.stroke(context, path, color, width, cap: cap, dash: dash)
-            }
+            roadPaths.streets = roads.streets.applying(transform)
+            roadPaths.bridges = roads.bridges.applying(transform)
+            roadPaths.tunnels = roads.tunnels.applying(transform)
+            roadPaths.portals = roads.portals.map(screen)
+            roadPaths.motorways = roads.motorways.applying(transform)
+            roadPaths.motorwayEnds = roads.motorwayEnds.map(screen)
+            roadPaths.motorwayLabels = roads.motorwayLabels.map { (point: screen($0.point), number: $0.number) }
+            roadPaths.deadEnds = roads.deadEnds.map(screen)
             MapPieces.roads(context, roadPaths, side: side)
 
             // Junction equipment: roundabouts with a green island, traffic lights as dots.
@@ -238,32 +244,37 @@ struct GameCanvas: View {
             }
 
             // Congestion, on each lane's half of the road.
-            let laneShift = max(0, side * 0.08 - NetworkGeometry.laneOffset * scale)
-            if showCongestion, let snapshot {
-                for (index, level) in snapshot.laneCongestion.enumerated() where level > 0.1 && index < geometry.lanes.count {
-                    let lane = geometry.lanes[index]
-                    let dx = lane.x2 - lane.x1
-                    let dy = lane.y2 - lane.y1
-                    let length = max((dx * dx + dy * dy).squareRoot(), 0.001)
-                    let nx = -dy / length * laneShift
-                    let ny = dx / length * laneShift
-                    let a = point(lane.x1, lane.y1)
-                    let b = point(lane.x2, lane.y2)
+            let laneShift = max(NetworkGeometry.laneOffset * scale, side * 0.1)
+            func congestion(motorways: Bool) {
+                guard showCongestion, let snapshot else { return }
+                for (index, level) in snapshot.laneCongestion.enumerated() where level > 0.1 && index < roads.lanes.count {
+                    let lane = roads.lanes[index]
+                    guard lane.isActive, (lane.motorway != nil) == motorways else { continue }
+                    let points = roads.polyline(lane: index).map(screen)
+                    guard points.count >= 2 else { continue }
                     var path = Path()
-                    path.move(to: CGPoint(x: Double(a.x) + nx, y: Double(a.y) + ny))
-                    path.addLine(to: CGPoint(x: Double(b.x) + nx, y: Double(b.y) + ny))
-                    stroke(path, MapStyle.congestion(level), max(1.5, side * 0.06))
+                    for (position, current) in points.enumerated() {
+                        let before = points[max(position - 1, 0)]
+                        let after = points[min(position + 1, points.count - 1)]
+                        let dx = Double(after.x) - Double(before.x)
+                        let dy = Double(after.y) - Double(before.y)
+                        let length = max((dx * dx + dy * dy).squareRoot(), 0.001)
+                        let shifted = CGPoint(x: Double(current.x) - dy / length * laneShift, y: Double(current.y) + dx / length * laneShift)
+                        if position == 0 { path.move(to: shifted) } else { path.addLine(to: shifted) }
+                    }
+                    stroke(path, MapStyle.congestion(level), max(1.5, side * 0.07))
                 }
             }
+            congestion(motorways: false)
 
-            // The stroke being drawn.
+            // The street being drawn.
             if !draft.segments.isEmpty {
                 var planned = Path()
                 for segment in draft.segments {
                     planned.move(to: center(segment.a))
                     planned.addLine(to: center(segment.b))
                 }
-                stroke(planned, GameStyle.draft, side * 0.34)
+                stroke(planned, GameStyle.draft, side * (MapPieces.streetWidth + 0.04))
             }
             if let blocked = draft.blocked {
                 var path = Path()
@@ -273,17 +284,36 @@ struct GameCanvas: View {
             }
 
             // MARK: Buildings
-            // Destinations: a parking lot and a building with a coloured roof; their waiting
-            // demands as pins around them; a pulsing red ring while they overflow.
+            // Destinations: a lot with its car park and building, the demands as pins on the
+            // roof, a pulsing red ring while they overflow.
             for status in destinationStatuses {
                 let destination = status.destination
                 let colors = GameStyle.palette(destination.color.rawValue)
-                let cell = destination.point
-                MapPieces.destination(context, cell: cellRect(cell, 0, 0, 1, 1), colors: colors)
-                let middle = center(cell)
-                MapPieces.pins(context, center: middle, side: side, waiting: status.waiting, onTheWay: status.onTheWay, slots: overflowPins, colors: colors)
-                if let progress = status.overflowProgress {
-                    MapPieces.overflowArc(context, center: middle, side: side, progress: progress, pulse: 0.65 + 0.35 * sin(time * 6))
+                if destination.size >= 2 {
+                    let lot = cellsRect(destination.corner, destination.size, destination.size)
+                    let layout = MapPieces.destinationLot(
+                        context,
+                        lot: lot,
+                        entrance: cellsRect(destination.point, 1, 1),
+                        vertical: (destination.corner.x + destination.corner.y) % 2 == 1,
+                        colors: colors
+                    )
+                    MapPieces.parkedCars(context, layout: layout, count: status.parked, color: GameStyle.building(destination.color.rawValue))
+                    MapPieces.roofPins(context, roof: layout.roof, waiting: status.waiting, onTheWay: status.onTheWay, colors: colors)
+                    if let progress = status.overflowProgress {
+                        MapPieces.overflowArc(
+                            context, center: CGPoint(x: lot.midX, y: lot.midY), side: side, progress: progress,
+                            pulse: 0.65 + 0.35 * sin(time * 6), radius: 1.55
+                        )
+                    }
+                } else {
+                    let cell = destination.point
+                    MapPieces.destination(context, cell: cellsRect(cell, 1, 1), colors: colors)
+                    let middle = center(cell)
+                    MapPieces.pins(context, center: middle, side: side, waiting: status.waiting, onTheWay: status.onTheWay, slots: overflowPins, colors: colors)
+                    if let progress = status.overflowProgress {
+                        MapPieces.overflowArc(context, center: middle, side: side, progress: progress, pulse: 0.65 + 0.35 * sin(time * 6))
+                    }
                 }
             }
 
@@ -292,48 +322,81 @@ struct GameCanvas: View {
                 let house = status.house
                 MapPieces.house(
                     context,
-                    cell: cellRect(house.point, 0, 0, 1, 1),
+                    cell: cellsRect(house.point, 1, 1),
                     colors: GameStyle.palette(house.color.rawValue),
-                    waiting: status.waitingTrips
+                    waiting: status.waitingTrips,
+                    parked: status.carsAtHome
                 )
             }
 
-            // MARK: Cars, in the colour of their destination
+            // MARK: Cars, in the colour of where they drive
             let palette = GameStyle.buildingColors
-            var bodies = Array(repeating: Path(), count: palette.count)
-            var carShadows = Path()
-            var windshields = Path()
             let carLength = max(4.5 * scale, side * 0.27)
             let carWidth = carLength * 0.55
             var carFronts: [(CGPoint, Double)] = []
-            if let snapshot {
+
+            /// Cars on the ground, or on the raised motorways.
+            func drawCars(onMotorways: Bool) {
+                guard let snapshot else { return }
+                var bodies = Array(repeating: Path(), count: palette.count)
+                var carShadows = Path()
+                var windshields = Path()
                 for vehicle in snapshot.vehicles {
+                    let onMotorway = vehicle.lane < roads.lanes.count && roads.lanes[vehicle.lane].motorway != nil
+                    guard onMotorway == onMotorways else { continue }
                     let colorIndex = colorByDestination[vehicle.destination] ?? 0
                     let index = min(max(colorIndex, 0), palette.count - 1)
-                    let base = point(vehicle.x, vehicle.y)
-                    let ux = cos(vehicle.heading)
-                    let uy = sin(vehicle.heading)
-                    let c = CGPoint(x: Double(base.x) - uy * laneShift, y: Double(base.y) + ux * laneShift)
+                    let placed = roads.place(lane: vehicle.lane, position: vehicle.position)
+                    let heading = placed?.heading ?? vehicle.heading
+                    let base = placed.map { screen($0.point) } ?? point(vehicle.x, vehicle.y)
+                    let ux = cos(heading)
+                    let uy = sin(heading)
+                    // Drive on the right: with y downwards, the right-hand side of (ux, uy) is (-uy, ux).
+                    let shift = placed == nil ? 0 : laneShift
+                    let c = CGPoint(x: Double(base.x) - uy * shift, y: Double(base.y) + ux * shift)
+                    let lift = onMotorways ? 1.8 : 1.0
                     carShadows.addLines(MapStyle.carCorners(
-                        center: CGPoint(x: Double(c.x) + carLength * 0.12, y: Double(c.y) + carLength * 0.2),
-                        heading: vehicle.heading, length: carLength, width: carWidth
+                        center: CGPoint(x: Double(c.x) + carLength * 0.12 * lift, y: Double(c.y) + carLength * 0.2 * lift),
+                        heading: heading, length: carLength, width: carWidth
                     ))
                     carShadows.closeSubpath()
-                    bodies[index].addLines(MapStyle.carCorners(center: c, heading: vehicle.heading, length: carLength, width: carWidth))
+                    bodies[index].addLines(MapStyle.carCorners(center: c, heading: heading, length: carLength, width: carWidth))
                     bodies[index].closeSubpath()
                     windshields.addLines(MapStyle.carCorners(
                         center: CGPoint(x: Double(c.x) + ux * carLength * 0.17, y: Double(c.y) + uy * carLength * 0.17),
-                        heading: vehicle.heading, length: carLength * 0.22, width: carWidth * 0.78
+                        heading: heading, length: carLength * 0.22, width: carWidth * 0.78
                     ))
                     windshields.closeSubpath()
-                    carFronts.append((CGPoint(x: Double(c.x) + ux * carLength * 0.5, y: Double(c.y) + uy * carLength * 0.5), vehicle.heading))
+                    carFronts.append((CGPoint(x: Double(c.x) + ux * carLength * 0.5, y: Double(c.y) + uy * carLength * 0.5), heading))
+                }
+                context.fill(carShadows, with: .color(.black.opacity(0.28)))
+                for (index, body) in bodies.enumerated() {
+                    context.fill(body, with: .color(palette[index]))
+                }
+                context.fill(windshields, with: .color(GameStyle.glass))
+            }
+            drawCars(onMotorways: false)
+
+            // MARK: Raised motorways, above everything on the ground
+            MapPieces.motorways(context, roadPaths, side: side)
+            congestion(motorways: true)
+            drawCars(onMotorways: true)
+
+            // The motorway being drawn: blue when it can be built, red dashes otherwise.
+            if let motorwayDraft {
+                let (p0, p1, p2) = motorwayDraft.motorway.controlPoints
+                var curve = Path()
+                curve.move(to: point(p0.x, p0.y))
+                curve.addQuadCurve(to: point(p2.x, p2.y), control: point(p1.x, p1.y))
+                if motorwayDraft.isBuildable {
+                    stroke(curve, GameStyle.draft, side * 0.6)
+                } else {
+                    stroke(curve, GameStyle.blocked, side * 0.22, dash: [CGFloat(side * 0.15), CGFloat(side * 0.12)])
+                }
+                for end in [point(p0.x, p0.y), point(p2.x, p2.y)] {
+                    context.fill(disc(Double(end.x), Double(end.y), side * 0.3), with: .color(motorwayDraft.isBuildable ? GameStyle.draft : GameStyle.blocked.opacity(0.6)))
                 }
             }
-            context.fill(carShadows, with: .color(.black.opacity(0.28)))
-            for (index, body) in bodies.enumerated() {
-                context.fill(body, with: .color(palette[index]))
-            }
-            context.fill(windshields, with: .color(GameStyle.glass))
 
             // MARK: Ambience
             if ambient {
@@ -366,11 +429,13 @@ struct GameCanvas: View {
                     }
                     context.drawLayer { layer in
                         layer.blendMode = .plusLighter
-                        var lit: [GridPoint] = houseStatuses.map(\.house.point)
-                        lit.append(contentsOf: destinationStatuses.map(\.destination.point))
-                        for cell in lit {
-                            let c = center(cell)
-                            let radius = side * 0.6
+                        var lit: [(CGPoint, Double)] = houseStatuses.map { (center($0.house.point), side * 0.6) }
+                        for status in destinationStatuses {
+                            let destination = status.destination
+                            let lot = cellsRect(destination.corner, destination.size, destination.size)
+                            lit.append((CGPoint(x: lot.midX, y: lot.midY), side * 0.6 * Double(destination.size)))
+                        }
+                        for (c, radius) in lit {
                             layer.fill(disc(Double(c.x), Double(c.y), radius), with: .radialGradient(
                                 Gradient(colors: [GameStyle.windowGlow.opacity(0.22 * darkness), GameStyle.windowGlow.opacity(0)]),
                                 center: c, startRadius: side * 0.15, endRadius: radius
@@ -395,6 +460,32 @@ struct GameCanvas: View {
                 startRadius: min(viewWidth, viewHeight) * 0.45,
                 endRadius: (viewWidth * viewWidth + viewHeight * viewHeight).squareRoot() * 0.62
             ))
+
+            // MARK: Overflow alerts, above everything and the same size at any zoom
+            let pulse = 0.5 + 0.5 * sin(time * 6)
+            let margin = 30.0
+            for status in destinationStatuses {
+                guard let progress = status.overflowProgress else { continue }
+                let destination = status.destination
+                let lot = cellsRect(destination.corner, destination.size, destination.size)
+                let tip = CGPoint(x: Double(lot.midX), y: Double(lot.minY) + side * 0.2)
+                let inside = Double(tip.x) >= margin && Double(tip.x) <= viewWidth - margin
+                    && Double(tip.y) >= margin + 20 && Double(tip.y) <= viewHeight - margin
+                if inside {
+                    MapPieces.overflowAlert(context, tip: tip, progress: progress, pulse: pulse)
+                } else {
+                    // At the edge of the screen, on the line from the middle towards the destination.
+                    let cx = viewWidth / 2
+                    let cy = viewHeight / 2
+                    let dx = Double(lot.midX) - cx
+                    let dy = Double(lot.midY) - cy
+                    let reachX = dx == 0 ? Double.infinity : (viewWidth / 2 - margin) / abs(dx)
+                    let reachY = dy == 0 ? Double.infinity : (viewHeight / 2 - margin) / abs(dy)
+                    let t = min(reachX, reachY, 1)
+                    let edge = CGPoint(x: cx + dx * t, y: cy + dy * t)
+                    MapPieces.overflowArrow(context, at: edge, towards: atan2(dy, dx), progress: progress, pulse: pulse)
+                }
+            }
         }
         .accessibilityLabel("Carte de la partie")
     }
@@ -432,6 +523,13 @@ enum GameStyle {
     static let waterDeep = Color(red: 0.30, green: 0.60, blue: 0.80)
     static let waterDeepest = Color(red: 0.18, green: 0.45, blue: 0.70)
     static let rockBase = Color(red: 0.58, green: 0.53, blue: 0.46)
+    /// Terraces of the hills, from the foot to the top, and the line along their edges.
+    static let hillTones: [Color] = [
+        Color(red: 0.49, green: 0.64, blue: 0.39),
+        Color(red: 0.42, green: 0.58, blue: 0.34),
+        Color(red: 0.36, green: 0.52, blue: 0.30),
+    ]
+    static let hillEdge = Color(red: 0.22, green: 0.36, blue: 0.20)
     static let rockLight = Color(red: 0.74, green: 0.70, blue: 0.64)
     static let rockDark = Color(red: 0.48, green: 0.44, blue: 0.41)
     static let snow = Color(red: 0.97, green: 0.98, blue: 1.0)
@@ -451,6 +549,10 @@ enum GameStyle {
     static let tunnel = Color(red: 0.22, green: 0.20, blue: 0.19)
     static let island = Color(red: 0.55, green: 0.76, blue: 0.42)
     static let parking = Color(red: 0.38, green: 0.40, blue: 0.44)
+    /// Paving of a destination lot.
+    static let lot = Color(red: 0.86, green: 0.85, blue: 0.80)
+    /// Shade over the part of the map not yet open to building.
+    static let closedArea = Color(red: 0.10, green: 0.14, blue: 0.20).opacity(0.38)
     static let walls = Color(red: 0.97, green: 0.95, blue: 0.91)
     static let garden = Color(red: 0.84, green: 0.91, blue: 0.68)
 
@@ -475,12 +577,14 @@ enum GameStyle {
     static let windowGlow = Color(red: 1.0, green: 0.78, blue: 0.42)
     static let background = tableBottom
 
-    /// Car colours, in the order of `BuildingColor`: blue, orange, pink, green.
+    /// Car colours, in the order of `BuildingColor`: blue, orange, pink, green, purple, teal.
     static let buildingColors: [Color] = [
         Color(red: 0.25, green: 0.50, blue: 0.95),
         Color(red: 0.95, green: 0.50, blue: 0.20),
         Color(red: 0.90, green: 0.35, blue: 0.60),
         Color(red: 0.25, green: 0.70, blue: 0.45),
+        Color(red: 0.55, green: 0.36, blue: 0.86),
+        Color(red: 0.10, green: 0.66, blue: 0.72),
     ]
 
     struct Shades {
@@ -494,6 +598,8 @@ enum GameStyle {
         Shades(light: Color(red: 1.00, green: 0.72, blue: 0.44), base: Color(red: 0.95, green: 0.50, blue: 0.20), dark: Color(red: 0.76, green: 0.35, blue: 0.10)),
         Shades(light: Color(red: 0.98, green: 0.62, blue: 0.78), base: Color(red: 0.90, green: 0.35, blue: 0.60), dark: Color(red: 0.70, green: 0.21, blue: 0.44)),
         Shades(light: Color(red: 0.55, green: 0.86, blue: 0.64), base: Color(red: 0.25, green: 0.70, blue: 0.45), dark: Color(red: 0.14, green: 0.50, blue: 0.31)),
+        Shades(light: Color(red: 0.76, green: 0.64, blue: 0.98), base: Color(red: 0.55, green: 0.36, blue: 0.86), dark: Color(red: 0.38, green: 0.22, blue: 0.66)),
+        Shades(light: Color(red: 0.48, green: 0.88, blue: 0.90), base: Color(red: 0.10, green: 0.66, blue: 0.72), dark: Color(red: 0.04, green: 0.45, blue: 0.52)),
     ]
 
     static func palette(_ index: Int) -> Shades {

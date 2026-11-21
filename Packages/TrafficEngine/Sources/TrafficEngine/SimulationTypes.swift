@@ -91,6 +91,10 @@ public struct SimulationSnapshot: Sendable {
         public let speed: Double
         /// Destination node index, or -1 for a vehicle without a destination (used for colours).
         public let destination: Int
+        /// Lane index and distance from its start in metres: lets the screen place the car on
+        /// a curve (rounded bends, curved motorways) instead of the straight line.
+        public let lane: Int
+        public let position: Double
     }
 
     public struct JunctionState: Sendable, Equatable {
