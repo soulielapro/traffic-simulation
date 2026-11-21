@@ -323,13 +323,14 @@ Voir « Choix de la récompense (0.7.3) ». Fichiers : `GameModel.swift`, `GameV
 
 ### 0.7.4 (21 novembre 2026) : récompenses adaptées à la carte
 
-Voir « Récompenses adaptées à la carte (0.7.4) ». 81 tests en 16 suites.
+Voir « Récompenses adaptées à la carte (0.7.4) ». 81 tests en 16 suites. Premier passage Codemagic : le jeu compile, le test « Rewards fit the map » ne compilait pas (quantités manquantes sur les récompenses), corrigé.
 
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
 - Dépôt sur GitHub par glisser-déposer : environ 100 fichiers maximum par envoi ; les fichiers `.gitignore` et `.gitattributes` peuvent être masqués dans l'Explorateur Windows.
 - Un fichier qui utilise `JSONEncoder`, `JSONDecoder`, `Date` ou `FileManager` doit faire `import Foundation` lui-même (tests compris) : l'import de `TrafficEngine` ou `GameCore` ne suffit pas (erreur « cannot find 'JSONEncoder' in scope » en 0.5.2).
+- Les cas de `Reward` portent leur quantité : écrire `.tunnels(1)`, pas `.tunnels` (erreur « member 'tunnels' expects argument of type 'Int' » dans les tests de la 0.7.4).
 - Le compteur `safetyInterventions` doit rester à 0 : une valeur positive signale un défaut du modèle de conduite (chevauchement ou franchissement de ligne d'arrêt corrigé de force).
 - Dans le moteur, ne jamais parcourir un `Set` ou un `Dictionary` d'une façon qui influence la simulation (ordre aléatoire d'un lancement à l'autre) : trier d'abord.
 - Tout ce qui change l'aspect de la partie immobile de la carte (décor, routes, bâtiments, giratoires, zone ouverte) doit incrémenter `GameModel.groundVersion`, sinon `MapGroundLayer` garde l'ancien dessin (c'est fait dans `updateScenery` et `equip`).

@@ -553,8 +553,8 @@ struct EquipmentTests {
         // On the test map, nothing stands between the house and its destination: never a
         // bridge nor a tunnel.
         let plain = GameSession(map: testMap(), rules: rules, seed: 3)
-        #expect(plain.rewardWeight(.tunnels) == 0)
-        #expect(plain.rewardWeight(.bridges) == 0)
+        #expect(plain.rewardWeight(.tunnels(1)) == 0)
+        #expect(plain.rewardWeight(.bridges(2)) == 0)
         var offered: [Reward] = []
         for _ in 0..<8 {
             plain.advance(by: 40)
@@ -580,17 +580,17 @@ struct EquipmentTests {
         let hilly = GameSession(map: hillyMap, rules: rules, seed: 3)
         #expect(hilly.housesCutOff().byHills == 1)
         #expect(hilly.housesCutOff().byWater == 1)
-        #expect(hilly.rewardWeight(.tunnels) > 0)
-        #expect(hilly.rewardWeight(.bridges) > 0)
+        #expect(hilly.rewardWeight(.tunnels(1)) > 0)
+        #expect(hilly.rewardWeight(.bridges(2)) > 0)
         let stockedRules = GameRules(dayLength: 5, startingStock: 20, startingInventory: Inventory(tunnels: 2), spawnsBuildings: false)
         let stocked = GameSession(map: hillyMap, rules: stockedRules, seed: 3)
-        #expect(stocked.rewardWeight(.tunnels) < hilly.rewardWeight(.tunnels))
+        #expect(stocked.rewardWeight(.tunnels(1)) < hilly.rewardWeight(.tunnels(1)))
 
         // A crossroads without equipment makes roundabouts more useful.
-        let before = hilly.rewardWeight(.roundabouts)
+        let before = hilly.rewardWeight(.roundabouts(1))
         #expect(hilly.build(hilly.plan(cells: [GridPoint(10, 9), GridPoint(11, 9), GridPoint(12, 9)])) == 2)
         #expect(hilly.build(hilly.plan(cells: [GridPoint(11, 8), GridPoint(11, 9), GridPoint(11, 10)])) == 2)
-        #expect(hilly.rewardWeight(.roundabouts) > before)
+        #expect(hilly.rewardWeight(.roundabouts(1)) > before)
     }
 
     @Test("A new week pauses the game on a choice of two rewards")
