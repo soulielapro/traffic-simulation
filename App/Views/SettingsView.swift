@@ -49,7 +49,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Affichage")
                 } footer: {
-                    Text("Sans l'ambiance, la carte reste en plein jour : utile si l'appareil chauffe ou saccade.")
+                    Text("Sans l'ambiance (nuit, nuages, reflets sur l'eau), la carte reste en plein jour et consomme moins. En mode économie d'énergie ou si l'appareil chauffe, l'ambiance est coupée et l'affichage passe de 30 à 20 images par seconde.")
                 }
 
                 Section {

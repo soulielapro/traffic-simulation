@@ -580,11 +580,12 @@ public final class GameSession {
     }
 
     public var houseStatuses: [HouseStatus] {
-        houseStates.map { (state: HouseState) -> HouseStatus in
+        let waiting = simulation.pendingTripsByOrigin()
+        return houseStates.map { (state: HouseState) -> HouseStatus in
             HouseStatus(
                 house: state.house,
                 carsAway: state.carsAway,
-                waitingTrips: simulation.pendingTrips(at: state.node),
+                waitingTrips: waiting[state.node] ?? 0,
                 carsAtHome: max(0, rules.carsPerHouse - state.carsAway)
             )
         }

@@ -194,27 +194,15 @@ enum MapPieces {
         vertical: Bool,
         colors: GameStyle.Shades
     ) -> LotLayout {
+        let layout = lotLayout(lot: lot, entrance: entrance, vertical: vertical)
         let side = Double(lot.width) / 2
-        let paved = lot.insetBy(dx: side * 0.06, dy: side * 0.06)
-        let pavedShape = Path(roundedRect: paved, cornerRadius: side * 0.18)
+        let pavedShape = Path(roundedRect: layout.paved, cornerRadius: side * 0.18)
         context.fill(pavedShape.offsetBy(dx: side * 0.06, dy: side * 0.1), with: .color(.black.opacity(0.25)))
         context.fill(pavedShape, with: .color(GameStyle.lot))
         context.stroke(pavedShape, with: .color(colors.dark.opacity(0.55)), lineWidth: max(1, side * 0.04))
 
-        // The car park: the half of the lot on the entrance's side.
-        let entranceIsFirst = vertical ? entrance.midX < lot.midX : entrance.midY < lot.midY
-        let park: CGRect
-        let building: CGRect
-        if vertical {
-            let half = Double(paved.width) / 2
-            park = CGRect(x: entranceIsFirst ? Double(paved.minX) : Double(paved.midX), y: Double(paved.minY), width: half, height: Double(paved.height))
-            building = CGRect(x: entranceIsFirst ? Double(paved.midX) : Double(paved.minX), y: Double(paved.minY), width: half, height: Double(paved.height))
-        } else {
-            let half = Double(paved.height) / 2
-            park = CGRect(x: Double(paved.minX), y: entranceIsFirst ? Double(paved.minY) : Double(paved.midY), width: Double(paved.width), height: half)
-            building = CGRect(x: Double(paved.minX), y: entranceIsFirst ? Double(paved.midY) : Double(paved.minY), width: Double(paved.width), height: half)
-        }
-        let parkArea = park.insetBy(dx: side * 0.1, dy: side * 0.1)
+        // The car park, with its bays.
+        let parkArea = layout.park
         context.fill(Path(roundedRect: parkArea, cornerRadius: side * 0.08), with: .color(GameStyle.parking))
         var bays = Path()
         let count = 6
@@ -237,42 +225,77 @@ enum MapPieces {
         stroke(context, bays, .white.opacity(0.75), max(0.5, side * 0.025), cap: .butt)
 
         // The building.
-        let walls = building.insetBy(dx: side * 0.1, dy: side * 0.1)
-        let wallShape = Path(roundedRect: walls, cornerRadius: side * 0.08)
+        let wallShape = Path(roundedRect: layout.walls, cornerRadius: side * 0.08)
         context.fill(wallShape.offsetBy(dx: side * 0.05, dy: side * 0.08), with: .color(.black.opacity(0.3)))
         context.fill(wallShape, with: .color(colors.dark))
-        let roof = walls.insetBy(dx: side * 0.05, dy: side * 0.05)
+        let roof = layout.roof
         context.fill(Path(roundedRect: roof, cornerRadius: side * 0.06), with: .color(colors.base))
         context.fill(Path(roundedRect: roof.insetBy(dx: side * 0.07, dy: side * 0.07), cornerRadius: side * 0.04), with: .color(colors.light.opacity(0.45)))
-        return LotLayout(roof: roof, park: parkArea, vertical: vertical)
+        return layout
+    }
+
+    /// Where the paving, the car park, the walls and the roof of a destination lot are, without
+    /// drawing anything (the moving parts are drawn every frame on top of the still lot).
+    static func lotLayout(lot: CGRect, entrance: CGRect, vertical: Bool) -> LotLayout {
+        let side = Double(lot.width) / 2
+        let paved = lot.insetBy(dx: side * 0.06, dy: side * 0.06)
+        // The car park: the half of the lot on the entrance's side.
+        let entranceIsFirst = vertical ? entrance.midX < lot.midX : entrance.midY < lot.midY
+        let park: CGRect
+        let building: CGRect
+        if vertical {
+            let half = Double(paved.width) / 2
+            park = CGRect(x: entranceIsFirst ? Double(paved.minX) : Double(paved.midX), y: Double(paved.minY), width: half, height: Double(paved.height))
+            building = CGRect(x: entranceIsFirst ? Double(paved.midX) : Double(paved.minX), y: Double(paved.minY), width: half, height: Double(paved.height))
+        } else {
+            let half = Double(paved.height) / 2
+            park = CGRect(x: Double(paved.minX), y: entranceIsFirst ? Double(paved.minY) : Double(paved.midY), width: Double(paved.width), height: half)
+            building = CGRect(x: Double(paved.minX), y: entranceIsFirst ? Double(paved.midY) : Double(paved.minY), width: Double(paved.width), height: half)
+        }
+        let walls = building.insetBy(dx: side * 0.1, dy: side * 0.1)
+        return LotLayout(
+            paved: paved,
+            roof: walls.insetBy(dx: side * 0.05, dy: side * 0.05),
+            walls: walls,
+            park: park.insetBy(dx: side * 0.1, dy: side * 0.1),
+            vertical: vertical
+        )
     }
 
     /// Where the parts of a destination lot are on screen.
     struct LotLayout {
+        let paved: CGRect
         let roof: CGRect
+        let walls: CGRect
         let park: CGRect
         /// Car park along a column (bays across it, left and right).
         let vertical: Bool
     }
 
-    /// Cars parked in the bays of a car park (up to ten, five on each side).
+    /// Cars parked in the bays of a car park (up to ten, five on each side), drawn at once.
     static func parkedCars(_ context: GraphicsContext, layout: LotLayout, count: Int, color: Color) {
+        var batch = CarBatch(colors: [color])
+        parkedCars(into: &batch, layout: layout, count: count, colorIndex: 0)
+        batch.draw(context)
+    }
+
+    /// Adds the cars parked in a car park to a batch.
+    static func parkedCars(into batch: inout CarBatch, layout: LotLayout, count: Int, colorIndex: Int) {
         guard count > 0 else { return }
         let park = layout.park
-        let shown = min(count, 10)
-        for index in 0..<shown {
+        for index in 0..<min(count, 10) {
             let row = index % 5
             let side = index / 5
             if layout.vertical {
                 let length = Double(park.width) * 0.3
                 let y = Double(park.minY) + (Double(row) + 0.5) / 5 * Double(park.height)
                 let x = side == 0 ? Double(park.minX) + length * 0.75 : Double(park.maxX) - length * 0.75
-                car(context, center: CGPoint(x: x, y: y), heading: 0, length: length, color: color)
+                batch.add(center: CGPoint(x: x, y: y), heading: 0, length: length, colorIndex: colorIndex)
             } else {
                 let length = Double(park.height) * 0.3
                 let x = Double(park.minX) + (Double(row) + 0.5) / 5 * Double(park.width)
                 let y = side == 0 ? Double(park.minY) + length * 0.75 : Double(park.maxY) - length * 0.75
-                car(context, center: CGPoint(x: x, y: y), heading: Double.pi / 2, length: length, color: color)
+                batch.add(center: CGPoint(x: x, y: y), heading: Double.pi / 2, length: length, colorIndex: colorIndex)
             }
         }
     }
@@ -343,6 +366,10 @@ enum MapPieces {
         let radius = max(1.6, size * 0.32)
         let startX = Double(roof.midX) - Double(columns - 1) * cellWidth / 2
         let startY = Double(roof.midY) - Double(rows - 1) * cellHeight / 2
+        // All the pins of a roof in four fills and strokes, whatever their number.
+        var full = Path()
+        var dots = Path()
+        var hollow = Path()
         for index in 0..<shown {
             let x = startX + Double(index % columns) * cellWidth
             let y = startY + Double(index / columns) * cellHeight
@@ -354,12 +381,19 @@ enum MapPieces {
             ])
             marker.closeSubpath()
             if index < waiting {
-                context.fill(marker, with: .color(.white))
-                context.stroke(marker, with: .color(colors.dark), lineWidth: max(0.6, radius * 0.22))
-                context.fill(disc(x, y - radius * 0.35, radius * 0.38), with: .color(colors.dark))
+                full.addPath(marker)
+                dots.addPath(disc(x, y - radius * 0.35, radius * 0.38))
             } else {
-                context.stroke(marker, with: .color(.white.opacity(0.9)), lineWidth: max(0.6, radius * 0.24))
+                hollow.addPath(marker)
             }
+        }
+        if !full.isEmpty {
+            context.fill(full, with: .color(.white))
+            context.stroke(full, with: .color(colors.dark), lineWidth: max(0.6, radius * 0.22))
+            context.fill(dots, with: .color(colors.dark))
+        }
+        if !hollow.isEmpty {
+            context.stroke(hollow, with: .color(.white.opacity(0.9)), lineWidth: max(0.6, radius * 0.24))
         }
     }
 
@@ -458,9 +492,19 @@ enum MapPieces {
     }
 
     /// A house: a little garden with a hedge, walls, a gabled roof in the colour of the house, a
-    /// chimney, and red dots above it for the cars that cannot leave.
+    /// chimney, the cars at home and red dots above it for the cars that cannot leave. The map
+    /// draws the still part once (`houseBody`) and the rest every frame.
     /// - Parameter parked: cars at home, parked along the front of the garden.
     static func house(_ context: GraphicsContext, cell: CGRect, colors: GameStyle.Shades, waiting: Int, parked: Int = 0) {
+        houseBody(context, cell: cell, colors: colors)
+        var batch = CarBatch(colors: [colors.base])
+        houseCars(into: &batch, cell: cell, count: parked, colorIndex: 0)
+        batch.draw(context)
+        houseWaiting(context, cell: cell, waiting: waiting)
+    }
+
+    /// The still part of a house: garden, walls, roof, chimney.
+    static func houseBody(_ context: GraphicsContext, cell: CGRect, colors: GameStyle.Shades) {
         let side = Double(cell.width)
         let garden = Path(roundedRect: rect(in: cell, 0.1, 0.12, 0.9, 0.88), cornerRadius: side * 0.12)
         context.fill(garden, with: .color(GameStyle.garden))
@@ -478,21 +522,76 @@ enum MapPieces {
         ridge.addLine(to: CGPoint(x: Double(roof.maxX), y: ridgeY))
         stroke(context, ridge, colors.dark, max(0.6, side * 0.025), cap: .butt)
         context.fill(Path(rect(in: cell, 0.58, 0.31, 0.66, 0.4)), with: .color(GameStyle.chimney))
-        for index in 0..<min(max(parked, 0), 2) {
+    }
+
+    /// Adds the cars parked in front of a house (at most two) to a batch.
+    static func houseCars(into batch: inout CarBatch, cell: CGRect, count: Int, colorIndex: Int) {
+        let side = Double(cell.width)
+        for index in 0..<min(max(count, 0), 2) {
             let x = Double(cell.minX) + (index == 0 ? 0.33 : 0.67) * side
             let y = Double(cell.minY) + 0.82 * side
-            car(context, center: CGPoint(x: x, y: y), heading: 0, length: side * 0.24, color: colors.base)
+            batch.add(center: CGPoint(x: x, y: y), heading: 0, length: side * 0.24, colorIndex: colorIndex)
+        }
+    }
+
+    /// Red dots above a house for the trips that cannot leave (at most three).
+    static func houseWaiting(_ context: GraphicsContext, cell: CGRect, waiting: Int) {
+        guard waiting > 0 else { return }
+        let side = Double(cell.width)
+        let walls = rect(in: cell, 0.22, 0.26, 0.78, 0.74)
+        let shown = min(waiting, 3)
+        let radius = max(1.5, side * 0.065)
+        let top = Double(walls.minY) - radius * 2.2
+        for dot in 0..<shown {
+            let x = Double(walls.midX) + (Double(dot) - Double(shown - 1) / 2) * radius * 2.6
+            context.fill(disc(x, top, radius * 1.25), with: .color(.white))
+            context.fill(disc(x, top, radius), with: .color(GameStyle.waiting))
+        }
+    }
+
+    /// Cars collected in a few paths (shadows, one body path per colour, windshields), so that
+    /// hundreds of cars take five fills instead of three each.
+    struct CarBatch {
+        let colors: [Color]
+        private(set) var shadows = Path()
+        private(set) var bodies: [Path]
+        private(set) var windshields = Path()
+        /// Front of each car and its heading (for the headlights at night).
+        private(set) var fronts: [(CGPoint, Double)] = []
+
+        init(colors: [Color]) {
+            self.colors = colors
+            bodies = Array(repeating: Path(), count: max(colors.count, 1))
         }
 
-        if waiting > 0 {
-            let shown = min(waiting, 3)
-            let radius = max(1.5, side * 0.065)
-            let top = Double(walls.minY) - radius * 2.2
-            for dot in 0..<shown {
-                let x = Double(walls.midX) + (Double(dot) - Double(shown - 1) / 2) * radius * 2.6
-                context.fill(disc(x, top, radius * 1.25), with: .color(.white))
-                context.fill(disc(x, top, radius), with: .color(GameStyle.waiting))
+        /// - Parameter lift: shadow offset factor (raised motorways cast it further).
+        mutating func add(center c: CGPoint, heading: Double, length: Double, colorIndex: Int, lift: Double = 1) {
+            let width = length * 0.55
+            let ux = cos(heading)
+            let uy = sin(heading)
+            shadows.addLines(MapStyle.carCorners(
+                center: CGPoint(x: Double(c.x) + length * 0.12 * lift, y: Double(c.y) + length * 0.2 * lift),
+                heading: heading, length: length, width: width
+            ))
+            shadows.closeSubpath()
+            let index = min(max(colorIndex, 0), bodies.count - 1)
+            bodies[index].addLines(MapStyle.carCorners(center: c, heading: heading, length: length, width: width))
+            bodies[index].closeSubpath()
+            windshields.addLines(MapStyle.carCorners(
+                center: CGPoint(x: Double(c.x) + ux * length * 0.17, y: Double(c.y) + uy * length * 0.17),
+                heading: heading, length: length * 0.22, width: width * 0.78
+            ))
+            windshields.closeSubpath()
+            fronts.append((CGPoint(x: Double(c.x) + ux * length * 0.5, y: Double(c.y) + uy * length * 0.5), heading))
+        }
+
+        func draw(_ context: GraphicsContext) {
+            guard !fronts.isEmpty else { return }
+            context.fill(shadows, with: .color(.black.opacity(0.28)))
+            for (index, body) in bodies.enumerated() where !body.isEmpty {
+                context.fill(body, with: .color(colors[min(index, colors.count - 1)]))
             }
+            context.fill(windshields, with: .color(GameStyle.glass))
         }
     }
 

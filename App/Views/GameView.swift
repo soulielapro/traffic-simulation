@@ -22,20 +22,10 @@ struct GameView: View {
         NavigationStack {
             GeometryReader { proxy in
                 GameCanvas(
-                    map: model.map,
-                    decor: model.decor,
-                    roads: model.roadGeometry,
-                    draft: model.draft,
-                    motorwayDraft: model.motorwayDraft,
-                    snapshot: model.snapshot,
-                    camera: model.camera,
-                    colorByDestination: model.colorByDestination,
-                    houseStatuses: model.houseStatuses,
-                    destinationStatuses: model.destinationStatuses,
-                    overflowPins: GameRules().overflowPins,
+                    model: model,
                     showCongestion: showCongestion,
                     showGrid: model.tool == .build,
-                    ambient: ambientEffects,
+                    ambient: ambientEffects && !model.lowPower,
                     dayLength: GameRules().dayLength
                 )
                 .contentShape(Rectangle())
@@ -135,6 +125,8 @@ struct GameView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: model.eraseFeedback) { _, _ in hapticsEnabled }
         .sensoryFeedback(.warning, trigger: model.blockedFeedback) { _, _ in hapticsEnabled }
         .onChange(of: scenePhase) {
+            // Off screen, the loop sleeps; the game is saved.
+            model.isActive = scenePhase == .active
             if scenePhase != .active {
                 model.save()
             }

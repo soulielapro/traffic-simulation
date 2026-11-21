@@ -172,6 +172,18 @@ final class GameModel {
     private(set) var snapshot: SimulationSnapshot?
     /// Shapes of the roads, and where the cars are drawn on them.
     private(set) var roadGeometry = RoadGeometry.empty
+    /// Grows whenever something of the still part of the map changes (scenery, roads,
+    /// buildings, roundabouts, open area): the map redraws that layer only then.
+    private(set) var groundVersion = 0
+    /// Junctions with a roundabout (drawn with the still part of the map).
+    private(set) var roundabouts: [GridPoint] = []
+    /// Glints on the water, away from the bridges.
+    private(set) var glints: [MapDecor.Glint] = []
+    /// Low Power Mode or a hot device: 20 frames a second and no ambience.
+    private(set) var lowPower = false
+    /// False while the app is not on screen (in the background, or the app switcher): the loop
+    /// then sleeps.
+    @ObservationIgnored var isActive = true
     private(set) var inventory = Inventory()
     private(set) var offeredRewards: [Reward] = []
     private(set) var equipTarget: GridPoint?
@@ -367,18 +379,24 @@ final class GameModel {
         if colorByDestination.isEmpty {
             colorByDestination = buildingColors()
         }
-        houseStatuses = session.houseStatuses
-        destinationStatuses = session.destinationStatuses
-        stock = session.stock
-        inventory = session.inventory
-        offeredRewards = session.offeredRewards
-        if inventory.motorways == 0 { buildsMotorway = false }
-        score = session.score
-        day = session.day
-        week = session.week
-        dayOfWeek = session.dayOfWeek
+        // Each property is set only when it changes: setting an observed property, even to the
+        // same value, makes SwiftUI evaluate again the views that read it.
+        let houses = session.houseStatuses
+        if houses != houseStatuses { houseStatuses = houses }
+        let destinations = session.destinationStatuses
+        if destinations != destinationStatuses { destinationStatuses = destinations }
+        if session.stock != stock { stock = session.stock }
+        if session.inventory != inventory { inventory = session.inventory }
+        if session.offeredRewards != offeredRewards { offeredRewards = session.offeredRewards }
+        if inventory.motorways == 0 && buildsMotorway { buildsMotorway = false }
+        if session.score != score { score = session.score }
+        if session.day != day { day = session.day }
+        if session.week != week { week = session.week }
+        if session.dayOfWeek != dayOfWeek { dayOfWeek = session.dayOfWeek }
+        // The week clock moves in steps of 1/500 of a week (about 1.7 s at normal speed).
         let days = session.time / max(session.rules.dayLength, 1)
-        weekProgress = days.truncatingRemainder(dividingBy: 7) / 7
+        let progress = (days.truncatingRemainder(dividingBy: 7) / 7 * 500).rounded() / 500
+        if progress != weekProgress { weekProgress = progress }
         if phase != session.phase {
             phase = session.phase
             if phase == .over {
@@ -411,6 +429,10 @@ final class GameModel {
     }
 
     private func networkChanged() {
+        roundabouts = session.simulation.network.nodes
+            .filter { $0.control == .roundabout && $0.outgoing.count >= 3 }
+            .map(\.point)
+            .sorted()
         var buildings = Set(session.map.houses.map(\.point))
         for destination in session.map.destinations {
             buildings.insert(destination.point)
@@ -433,6 +455,9 @@ final class GameModel {
         for house in map.houses { buildings.insert(house.point) }
         for destination in map.destinations { buildings.formUnion(destination.cells) }
         decor.updateTrees(roads: roadGeometry.streetSegments, buildings: buildings)
+        let bridges = session.crossings.filter { $0.kind == .bridge }.flatMap(\.segments)
+        glints = decor.glints(awayFrom: bridges)
+        groundVersion &+= 1
     }
 
     private func buildingColors() -> [Int: Int] {
@@ -447,20 +472,34 @@ final class GameModel {
 
     // MARK: - Animation loop
 
+    /// Animation loop. The simulation advances in fixed steps of 1/30 s, so the screen is
+    /// refreshed at most 30 times a second (20 in Low Power Mode or when the device is hot),
+    /// whatever the display can do. While nothing moves (paused, reward to choose, game over,
+    /// app not on screen), the loop only wakes 4 times a second to see whether that changed,
+    /// and touches nothing that the screen observes.
     func run() async {
         let clock = ContinuousClock()
         var last = clock.now
+        var powerCheck = clock.now
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(16))
+            let idle = pendingResume == nil && (!isRunning || session.phase != .playing || !isActive)
+            let frame: Duration = idle ? .milliseconds(250) : (lowPower ? .milliseconds(50) : .milliseconds(33))
+            try? await Task.sleep(for: frame)
             let now = clock.now
             let elapsed = now - last
             last = now
+            if now - powerCheck > .seconds(2) {
+                powerCheck = now
+                let info = ProcessInfo.processInfo
+                let saving = info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical
+                if saving != lowPower { lowPower = saving }
+            }
             if let record = pendingResume {
                 await resume(record)
                 last = clock.now
                 continue
             }
-            guard isRunning, session.phase == .playing else { continue }
+            guard isRunning, isActive, session.phase == .playing else { continue }
             let components = elapsed.components
             let seconds = Double(components.seconds) + Double(components.attoseconds) / 1e18
             accumulator += min(seconds, 0.1) * speed
@@ -475,8 +514,9 @@ final class GameModel {
             if steps > 0 {
                 snapshot = session.simulation.snapshot()
                 refreshGameState()
-                // Saves about every 10 simulated seconds, besides after each action.
-                if session.stepCount - lastSavedStep >= 300 { save() }
+                // Saves about every 30 simulated seconds, besides after each action and when
+                // the app leaves the screen.
+                if session.stepCount - lastSavedStep >= 900 { save() }
             }
         }
     }
@@ -599,6 +639,11 @@ final class GameModel {
     func equip(_ control: JunctionControl) {
         guard let point = equipTarget else { return }
         if session.equip(control, at: point) {
+            roundabouts = session.simulation.network.nodes
+                .filter { $0.control == .roundabout && $0.outgoing.count >= 3 }
+                .map(\.point)
+                .sorted()
+            groundVersion &+= 1
             buildFeedback += 1
             SoundPlayer.shared.play(.equip)
             save()

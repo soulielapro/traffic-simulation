@@ -403,6 +403,19 @@ struct MapDecor: @unchecked Sendable {
         return decor
     }
 
+    /// The glints that are not under a bridge (they are drawn above the roads).
+    func glints(awayFrom bridges: [RoadSegment]) -> [Glint] {
+        guard !bridges.isEmpty else { return glints }
+        let cell = RoadNetwork.cellSize
+        return glints.filter { glint in
+            !bridges.contains { bridge in
+                let a = RoadNetwork.worldPosition(of: bridge.a)
+                let b = RoadNetwork.worldPosition(of: bridge.b)
+                return Self.distance(glint.x, glint.y, a.x, a.y, b.x, b.y) < 0.4 * cell
+            }
+        }
+    }
+
     /// The centre line of the river, in metres: through the centres of its cells, a cell beyond
     /// each edge of the map, with its bends rounded.
     static func riverLine(_ cells: [GridPoint], cell: Double) -> Path {

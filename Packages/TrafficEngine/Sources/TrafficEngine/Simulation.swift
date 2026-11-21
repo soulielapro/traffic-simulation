@@ -106,6 +106,16 @@ public final class Simulation {
         pending.reduce(0) { $0 + ($1.origin == origin ? 1 : 0) }
     }
 
+    /// Trips waiting to leave, counted by origin, in a single pass (for the screen, which
+    /// needs them for every house in every frame).
+    public func pendingTripsByOrigin() -> [NodeID: Int] {
+        var counts: [NodeID: Int] = [:]
+        for trip in pending {
+            counts[trip.origin, default: 0] += 1
+        }
+        return counts
+    }
+
     /// Every vehicle, sorted by identifier.
     public var vehicles: [VehicleState] {
         slots.compactMap { $0 }.sorted { $0.id < $1.id }.map { state(of: $0) }

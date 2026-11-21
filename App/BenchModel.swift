@@ -122,12 +122,13 @@ final class BenchModel {
     }
 
     /// Animation loop: advances the simulation by the elapsed real time times the speed, in the
-    /// engine's fixed steps, about 60 times per second. Ends when the view disappears.
+    /// engine's fixed steps, about 30 times per second (the step is 1/30 s), 4 times a second
+    /// while paused. Ends when the view disappears.
     func run() async {
         let clock = ContinuousClock()
         var last = clock.now
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: isRunning ? .milliseconds(33) : .milliseconds(250))
             let now = clock.now
             let elapsed = now - last
             last = now

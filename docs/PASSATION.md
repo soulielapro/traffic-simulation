@@ -194,6 +194,24 @@ D'après deux autres captures de Mini Motorways fournies par Laurent (une carte 
 - **Sauvegarde** : `GameRecord.currentFormat` = 5 (la génération de carte change).
 - Prototype Python (10 cartes des quatre types, joueur glouton) : 6 couleurs, 7 à 11 destinations et environ 140 maisons en semaine 7 ; tronçons nécessaires proches de la 0.6.0 (environ 60-68 au jour 7, 105-116 au jour 14) ; moins de destinations sur les cartes côte et baie, faute de terre libre.
 
+## Consommation d'énergie (0.7.1)
+
+Audit du code de la 0.7.0 (sans mesure sur appareil). Constats, du plus coûteux au moins coûteux, et corrections :
+
+| Constat (0.7.0) | Correction (0.7.1) |
+|---|---|
+| Toute la carte redessinée à chaque image (environ 30 par seconde) : décor (≈ 1 400 touffes, taches en dégradé, eau, collines, forêts), routes, ~140 maisons à une douzaine d'ordres de dessin chacune, lots | Carte en couches (`GameCanvas`) : `MapGroundLayer` (tout ce qui est immobile, vue `Equatable` comparée sur `GameModel.groundVersion`, la caméra et la grille) n'est redessinée que lorsqu'elle change ; `MapLiveLayer` ne dessine que ce qui bouge |
+| La nuit, un dégradé radial par maison, par destination et par voiture | `NightShade` (multiplié) et `NightLights` (ajouté) : fenêtres et phares en deux remplissages groupés chacun |
+| Voitures garées (3 remplissages chacune), pins (3 par pin), bouchons (un trait par voie) | `MapPieces.CarBatch` (toutes les voitures en 5 remplissages), pins d'un toit en 4 appels, bouchons groupés en 6 niveaux, reflets en 3 |
+| Boucle réveillée 60 fois par seconde, même en pause, sur la carte de récompense, en fin de partie ou hors écran | 30 images par seconde au plus (le pas de simulation est 1/30 s), 20 en mode économie d'énergie ou si l'appareil chauffe (`thermalState` sérieux ou critique) ; 4 réveils par seconde quand rien ne bouge (`GameModel.isActive` suit `scenePhase`) ; même chose pour le banc d'essai |
+| Toutes les propriétés observées réassignées à chaque pas (statuts, score, stock…) : SwiftUI réévalue les vues, la barre d'outils comprise | Assignation seulement si la valeur change ; horloge de la semaine par pas de 1/500 de semaine ; `GameCanvas` lit lui-même l'instantané, donc `GameView` n'est plus réévaluée à chaque image |
+| Départs en attente comptés maison par maison (`pendingTrips(at:)` × ~140 à chaque image) | `Simulation.pendingTripsByOrigin()` en une passe |
+| Sauvegarde toutes les 10 s simulées | Toutes les 30 s (plus après chaque action et à la sortie de l'écran) |
+
+Estimation sur le code : environ 3 000 ordres de dessin par image en fin de partie avant, environ 150 après (hors déplacement de la caméra, où la couche immobile est redessinée à chaque image du geste). Mode économie d'énergie : ambiance coupée (nuit, nuages, reflets), 20 images par seconde. Ce qui était déjà sobre : la simulation elle-même, aucun réseau ni localisation, sons en session `.ambient`, mise en veille de l'écran laissée au système.
+
+Mesure sur appareil sans Mac : Réglages > Batterie (activité par app) après une session de même durée, luminosité fixe ; comparer 0.7.0 et 0.7.1, ambiance activée ou non. Piste suivante si besoin : MetricKit (`MXMetricManager`, rapports quotidiens de processeur, d'affichage et de temps d'exécution) affiché dans les réglages.
+
 ## État des versions
 
 ### 0.1.0 (20 novembre 2026) : moteur et banc d'essai
@@ -260,6 +278,10 @@ La 0.5.4 n'avait pas encore été vérifiée sur Codemagic au moment de cette li
 
 Livrée avant la vérification de la 0.6.0 sur Codemagic (choix de Laurent). Voir « Lisibilité et terrain (0.7.0) ». Aucun changement du moteur de trafic. Tests : test de la rivière remplacé par « Each kind of map » (24 graines) et « The four kinds of map all come up », ajout de « A tunnel may turn inside a hill » et « Houses stand back to back two deep », « Bridges go straight » passe à 7 cases, voitures garées vérifiées dans « Once connected » : 79 tests en 16 suites.
 
+### 0.7.1 (21 novembre 2026) : consommation d'énergie
+
+Voir « Consommation d'énergie (0.7.1) ». Aucun changement de règles ni de format de sauvegarde (5). `GameCanvas.swift` réécrit en couches, `MapPieces` (`lotLayout`, `houseBody`, `houseCars`, `houseWaiting`, `CarBatch`), `GameModel` (boucle, `groundVersion`, `roundabouts`, `glints`, `lowPower`, `isActive`), `BenchModel`, `MapDecor.glints(awayFrom:)`, `Simulation.pendingTripsByOrigin()`, texte des réglages.
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
@@ -267,6 +289,7 @@ Livrée avant la vérification de la 0.6.0 sur Codemagic (choix de Laurent). Voi
 - Un fichier qui utilise `JSONEncoder`, `JSONDecoder`, `Date` ou `FileManager` doit faire `import Foundation` lui-même (tests compris) : l'import de `TrafficEngine` ou `GameCore` ne suffit pas (erreur « cannot find 'JSONEncoder' in scope » en 0.5.2).
 - Le compteur `safetyInterventions` doit rester à 0 : une valeur positive signale un défaut du modèle de conduite (chevauchement ou franchissement de ligne d'arrêt corrigé de force).
 - Dans le moteur, ne jamais parcourir un `Set` ou un `Dictionary` d'une façon qui influence la simulation (ordre aléatoire d'un lancement à l'autre) : trier d'abord.
+- Tout ce qui change l'aspect de la partie immobile de la carte (décor, routes, bâtiments, giratoires, zone ouverte) doit incrémenter `GameModel.groundVersion`, sinon `MapGroundLayer` garde l'ancien dessin (c'est fait dans `updateScenery` et `equip`).
 - À chaque livraison : incrémenter `MARKETING_VERSION`, donner la liste exacte des fichiers et le message de commit, indiquer quoi vérifier dans Codemagic et sur l'appareil.
 
 ## Prochaine étape
