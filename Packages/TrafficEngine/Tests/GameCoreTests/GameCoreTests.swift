@@ -541,6 +541,58 @@ struct EquipmentTests {
         #expect(session.junctionControl(at: junction) == .automatic)
     }
 
+    @Test("Rewards fit the map: no tunnel or bridge unless a hill or water cuts a house off, less of what is in stock")
+    func rewardsFitTheMap() {
+        func isCrossing(_ reward: Reward) -> Bool {
+            switch reward {
+            case .tunnels, .bridges: return true
+            default: return false
+            }
+        }
+        let rules = GameRules(dayLength: 5, startingStock: 20, startingInventory: Inventory(), spawnsBuildings: false)
+        // On the test map, nothing stands between the house and its destination: never a
+        // bridge nor a tunnel.
+        let plain = GameSession(map: testMap(), rules: rules, seed: 3)
+        #expect(plain.rewardWeight(.tunnels) == 0)
+        #expect(plain.rewardWeight(.bridges) == 0)
+        var offered: [Reward] = []
+        for _ in 0..<8 {
+            plain.advance(by: 40)
+            guard plain.phase == .choosingReward else { break }
+            offered += plain.offeredRewards
+            plain.chooseReward(0)
+        }
+        #expect(offered.count >= 8)
+        #expect(!offered.contains(where: isCrossing))
+
+        // A hill and a river between a house and its destination: tunnels and bridges come up,
+        // less so when some are in stock.
+        var terrain = GridMap(width: 20, height: 14)
+        for y in 2...6 {
+            for x in 3...8 { terrain[GridPoint(x, y)] = .mountain }
+        }
+        for y in 0..<14 { terrain[GridPoint(14, y)] = .water }
+        let hillyMap = GameMap(
+            terrain: terrain,
+            houses: [House(point: GridPoint(1, 4), color: .blue)],
+            destinations: [Destination(point: GridPoint(18, 4), color: .blue)]
+        )
+        let hilly = GameSession(map: hillyMap, rules: rules, seed: 3)
+        #expect(hilly.housesCutOff().byHills == 1)
+        #expect(hilly.housesCutOff().byWater == 1)
+        #expect(hilly.rewardWeight(.tunnels) > 0)
+        #expect(hilly.rewardWeight(.bridges) > 0)
+        let stockedRules = GameRules(dayLength: 5, startingStock: 20, startingInventory: Inventory(tunnels: 2), spawnsBuildings: false)
+        let stocked = GameSession(map: hillyMap, rules: stockedRules, seed: 3)
+        #expect(stocked.rewardWeight(.tunnels) < hilly.rewardWeight(.tunnels))
+
+        // A crossroads without equipment makes roundabouts more useful.
+        let before = hilly.rewardWeight(.roundabouts)
+        #expect(hilly.build(hilly.plan(cells: [GridPoint(10, 9), GridPoint(11, 9), GridPoint(12, 9)])) == 2)
+        #expect(hilly.build(hilly.plan(cells: [GridPoint(11, 8), GridPoint(11, 9), GridPoint(11, 10)])) == 2)
+        #expect(hilly.rewardWeight(.roundabouts) > before)
+    }
+
     @Test("A new week pauses the game on a choice of two rewards")
     func weeklyReward() {
         let rules = GameRules(dayLength: 5, startingStock: 20, startingInventory: Inventory(), spawnsBuildings: false)
@@ -660,6 +712,14 @@ struct BalanceTests {
         }
         // Most houses have a neighbour of their colour.
         #expect(grouped * 2 >= map.houses.count)
+        // A road can reach every building.
+        let occupied = map.buildingCells()
+        for house in map.houses {
+            #expect(map.canBeReached(house.point, blocked: [], occupied: occupied, network: session.simulation.network))
+        }
+        for destination in map.destinations {
+            #expect(map.canBeReached(destination.point, blocked: [], occupied: occupied, network: session.simulation.network, diagonally: true))
+        }
     }
 
     @Test("Houses stand back to back two deep, never with no free side")
@@ -680,6 +740,27 @@ struct BalanceTests {
         #expect(!map.fitsHouse(GridPoint(7, 4), color: .blue, network: RoadNetwork(), avoid: []))
         // Next to another colour.
         #expect(!map.fitsHouse(GridPoint(3, 1), color: .orange, network: RoadNetwork(), avoid: []))
+    }
+
+    @Test("A house is never shut in: its free side must lead to the rest of the map")
+    func noPocket() {
+        let map = GameMap(
+            terrain: GridMap(width: 12, height: 8),
+            houses: [
+                House(point: GridPoint(2, 0), color: .blue),
+                House(point: GridPoint(0, 1), color: .blue),
+                House(point: GridPoint(1, 1), color: .blue),
+            ],
+            destinations: []
+        )
+        // The only free side of (1, 0) is (0, 0), shut in by the edge and the houses.
+        #expect(!map.fitsHouse(GridPoint(1, 0), color: .blue, network: RoadNetwork(), avoid: []))
+        // (3, 0) opens onto the rest of the map and shuts nobody in.
+        #expect(map.fitsHouse(GridPoint(3, 0), color: .blue, network: RoadNetwork(), avoid: []))
+        // A road already next to the pocket makes it reachable.
+        var network = RoadNetwork()
+        try? network.addRoad(from: GridPoint(0, 0), to: GridPoint(1, 0))
+        #expect(map.canBeReached(GridPoint(0, 1), blocked: [], occupied: map.buildingCells(), network: network))
     }
 
     @Test("A busy colour gets a second destination, and the demand is shared between them")

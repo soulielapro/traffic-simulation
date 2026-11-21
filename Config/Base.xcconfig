@@ -7,7 +7,7 @@ APP_DISPLAY_NAME = Traffic Sim
 
 // Version shown in TestFlight. The build number is set by Codemagic at archive time
 // (PROJECT_BUILD_NUMBER); 1 is only the local default.
-MARKETING_VERSION = 0.7.1
+MARKETING_VERSION = 0.7.4
 CURRENT_PROJECT_VERSION = 1
 
 IPHONEOS_DEPLOYMENT_TARGET = 26.0

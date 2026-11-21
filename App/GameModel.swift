@@ -145,9 +145,21 @@ extension Reward {
         case .roadTiles: return "Des routes en plus pour agrandir le réseau."
         case .roundabouts: return "À poser sur un carrefour : passage fluide, peu d'arrêts."
         case .trafficLights: return "À poser sur un carrefour : alternance par phases, utile quand le trafic est dense."
-        case .bridges: return "Pour franchir l'eau en ligne droite, jusqu'à 4 cases."
-        case .tunnels: return "Pour traverser une montagne en ligne droite."
+        case .bridges: return "Pour franchir l'eau en ligne droite, jusqu'à \(RoadPlanner.maxBridgeCells) cases."
+        case .tunnels: return "Pour traverser une colline, en tournant si besoin, jusqu'à \(RoadPlanner.maxTunnelCells) cases."
         case .motorway: return "Une voie rapide surélevée à 90 km/h, droite ou un peu courbe, qui passe au-dessus de tout entre deux cases (3 à 10 cases d'écart)."
+        }
+    }
+
+    /// The tile of the bottom bar where this reward goes.
+    var item: InventoryItem {
+        switch self {
+        case .roadTiles: return .street
+        case .roundabouts: return .roundabout
+        case .trafficLights: return .trafficLight
+        case .bridges: return .bridge
+        case .tunnels: return .tunnel
+        case .motorway: return .motorway
         }
     }
 }
@@ -186,6 +198,8 @@ final class GameModel {
     @ObservationIgnored var isActive = true
     private(set) var inventory = Inventory()
     private(set) var offeredRewards: [Reward] = []
+    /// The tile that just received a reward: it stands out for a few seconds.
+    private(set) var highlightedItem: InventoryItem?
     private(set) var equipTarget: GridPoint?
     private(set) var equipTargetControl: JunctionControl?
     private(set) var draft = RoadPlan.empty
@@ -655,7 +669,15 @@ final class GameModel {
     }
 
     func chooseReward(_ index: Int) {
+        let item = offeredRewards.indices.contains(index) ? offeredRewards[index].item : nil
         session.chooseReward(index)
+        if let item {
+            highlightedItem = item
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                if self?.highlightedItem == item { self?.highlightedItem = nil }
+            }
+        }
         refreshGameState()
         networkChanged()
         save()

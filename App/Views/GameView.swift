@@ -241,16 +241,30 @@ struct GameView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(InventoryItem.allCases) { item in
-                        InventoryTile(item: item, count: model.count(of: item), isSelected: model.isSelected(item)) {
-                            model.select(item)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(InventoryItem.allCases) { item in
+                            InventoryTile(
+                                item: item,
+                                count: model.count(of: item),
+                                isSelected: model.isSelected(item),
+                                isHighlighted: model.highlightedItem == item
+                            ) {
+                                model.select(item)
+                            }
+                            .id(item)
                         }
                     }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
+                // The tile that just received a reward comes into view.
+                .onChange(of: model.highlightedItem) {
+                    if let item = model.highlightedItem {
+                        withAnimation { proxy.scrollTo(item, anchor: .center) }
+                    }
+                }
             }
         }
         .padding(.vertical, 8)
@@ -323,28 +337,51 @@ struct GameView: View {
         VStack(spacing: 14) {
             Text("Semaine \(model.week)")
                 .font(.title2.bold())
-            Text("La carte s'agrandit et tu reçois \(GameRules().weeklyStock) tronçons. Choisis aussi une récompense :")
+            Text("La carte s'agrandit et tu reçois \(GameRules().weeklyStock) tronçons.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Text("Prends une seule récompense parmi ces deux :")
+                .font(.subheadline.bold())
                 .multilineTextAlignment(.center)
             ForEach(Array(model.offeredRewards.enumerated()), id: \.offset) { index, reward in
                 Button {
                     model.chooseReward(index)
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(reward.title)
-                            .font(.headline)
-                        Text(reward.detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading)
+                    HStack(spacing: 12) {
+                        MapPictureView(picture: reward.item.picture)
+                            .frame(width: 58, height: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(reward.title)
+                                .font(.headline)
+                            Text(reward.detail)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Prendre")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.accentColor, in: Capsule())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .background(.background, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Prendre \(reward.title)")
+                if index == 0 && model.offeredRewards.count > 1 {
+                    Text("ou")
+                        .font(.footnote.bold())
+                        .foregroundStyle(.secondary)
+                }
             }
+            Text("Elle s'ajoute à la tuile du même nom, en bas de l'écran. Les propositions dépendent de ta carte : un tunnel seulement si une colline sépare des maisons de leur destination, un pont seulement s'il y a de l'eau entre elles.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding(24)
         .frame(maxWidth: 360)
@@ -405,6 +442,8 @@ struct InventoryTile: View {
     let item: InventoryItem
     let count: Int
     let isSelected: Bool
+    /// Just received a reward: a yellow glow, a little larger.
+    var isHighlighted = false
     let action: () -> Void
 
     var body: some View {
@@ -414,8 +453,9 @@ struct InventoryTile: View {
                     .frame(width: 58, height: 40)
                     .overlay {
                         RoundedRectangle(cornerRadius: 8)
-                            .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 3)
+                            .stroke(isHighlighted ? Color.yellow : (isSelected ? Color.accentColor : Color.clear), lineWidth: 3)
                     }
+                    .shadow(color: isHighlighted ? Color.yellow.opacity(0.9) : Color.clear, radius: isHighlighted ? 8 : 0)
                     .overlay(alignment: .topTrailing) {
                         Text("\(count)")
                             .font(.caption2.bold().monospacedDigit())
@@ -430,6 +470,8 @@ struct InventoryTile: View {
                     .foregroundStyle(.secondary)
             }
             .opacity(count > 0 ? 1 : 0.45)
+            .scaleEffect(isHighlighted ? 1.12 : 1)
+            .animation(.spring(duration: 0.4), value: isHighlighted)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.title) : \(count)")

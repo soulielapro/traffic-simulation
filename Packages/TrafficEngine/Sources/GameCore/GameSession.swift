@@ -534,15 +534,91 @@ public final class GameSession {
         }
     }
 
+    /// Offers two different rewards, drawn at random according to how useful each one is now
+    /// (`rewardWeight`): no tunnel without hills in the open area, no bridge without water, more
+    /// junction equipment when there are many junctions, less of what is already in stock.
     private func offerRewards() {
-        var pool = Reward.pool
+        var pool = Reward.pool.map { (reward: $0, weight: rewardWeight($0)) }.filter { $0.weight > 0 }
         var offer: [Reward] = []
         while offer.count < 2 && !pool.isEmpty {
-            offer.append(pool.remove(at: random.index(below: pool.count)))
+            let total = pool.reduce(0) { $0 + $1.weight }
+            var draw = random.nextUnit() * total
+            var chosen = pool.count - 1
+            for (index, entry) in pool.enumerated() {
+                draw -= entry.weight
+                if draw < 0 {
+                    chosen = index
+                    break
+                }
+            }
+            offer.append(pool.remove(at: chosen).reward)
         }
         offeredRewards = offer
         stock += rules.weeklyStock
         phase = .choosingReward
+    }
+
+    /// Houses cut off from their destination by water and by hills: those whose straight line
+    /// to the nearest destination of their colour crosses a cell of water (or of hill).
+    public func housesCutOff() -> (byWater: Int, byHills: Int) {
+        var water = 0
+        var hills = 0
+        for state in houseStates {
+            let house = state.house.point
+            let targets = destinationStates.map(\.destination).filter { $0.color == state.house.color }
+            guard let target = targets.min(by: { $0.distance(to: house) < $1.distance(to: house) }) else { continue }
+            let ax = Double(house.x) + 0.5
+            let ay = Double(house.y) + 0.5
+            let bx = Double(target.point.x) + 0.5
+            let by = Double(target.point.y) + 0.5
+            let length = ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).squareRoot()
+            let steps = max(1, Int(length * 4))
+            var crossesWater = false
+            var crossesHill = false
+            for step in 1..<max(steps, 2) {
+                let t = Double(step) / Double(steps)
+                let cell = GridPoint(Int((ax + (bx - ax) * t).rounded(.down)), Int((ay + (by - ay) * t).rounded(.down)))
+                guard map.terrain.contains(cell) else { continue }
+                switch map.terrain[cell] {
+                case .water: crossesWater = true
+                case .mountain: crossesHill = true
+                case .land: break
+                }
+            }
+            if crossesWater { water += 1 }
+            if crossesHill { hills += 1 }
+        }
+        return (water, hills)
+    }
+
+    /// How useful a reward is now, as a weight for the draw (0: never offered):
+    /// - bridges: 0 when no house is cut off from its destination by water (`housesCutOff`),
+    ///   then from about 0.5 (one house) to 2 (eight houses or more); tunnels the same with
+    ///   the hills;
+    /// - roundabouts and traffic lights: 1 to 2 with the junctions of three roads or more that
+    ///   have no equipment yet (0.3 without any junction);
+    /// - a motorway: 1; road tiles: 1, or 2 when fewer than 15 are left;
+    /// - each one already in stock divides the weight (1 / (1 + 0.6 per item)), road tiles apart.
+    public func rewardWeight(_ reward: Reward) -> Double {
+        func need(_ houses: Int) -> Double {
+            houses == 0 ? 0 : 0.25 + min(1.75, Double(houses) * 0.22)
+        }
+        func junctionNeed() -> Double {
+            let network = simulation.network
+            let bare = network.nodes.filter { node in
+                network.degree(at: node.point) >= 3 && node.control != .roundabout && node.control != .trafficLight
+            }.count
+            return bare == 0 ? 0.3 : 1 + min(1, Double(bare) / 6)
+        }
+        func owned(_ count: Int) -> Double { 1 / (1 + 0.6 * Double(max(count, 0))) }
+        switch reward {
+        case .bridges: return need(housesCutOff().byWater) * owned(inventory.bridges)
+        case .tunnels: return need(housesCutOff().byHills) * owned(inventory.tunnels)
+        case .roundabouts: return junctionNeed() * owned(inventory.roundabouts)
+        case .trafficLights: return junctionNeed() * owned(inventory.trafficLights)
+        case .motorway: return owned(inventory.motorways)
+        case .roadTiles: return stock < 15 ? 2 : 1
+        }
     }
 
     // MARK: - Reading the state

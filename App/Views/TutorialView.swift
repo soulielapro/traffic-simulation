@@ -38,7 +38,7 @@ struct TutorialPage: Sendable {
         ),
         TutorialPage(
             title: "Évite les bouchons",
-            text: "Le trafic est simulé voiture par voiture : un carrefour saturé bloque tout le quartier. Quand l'horloge de la semaine a fait le tour, la carte s'agrandit et tu choisis une récompense (giratoire, feux, pont, autoroute surélevée…). Tes stocks sont en bas : touche une tuile pour l'utiliser.",
+            text: "Le trafic est simulé voiture par voiture : un carrefour saturé bloque tout le quartier. Quand l'horloge de la semaine a fait le tour, la carte s'agrandit et tu prends une récompense parmi les deux proposées (giratoire, feux, pont, autoroute surélevée…) ; elle s'ajoute à sa tuile en bas. Touche une tuile pour l'utiliser.",
             picture: .tutorialJunction,
             symbol: "car.fill"
         ),

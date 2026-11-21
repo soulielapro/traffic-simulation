@@ -449,7 +449,8 @@ public struct GameMap: Sendable, Equatable {
 
     /// A lot of 2 x 2 free cells for a new destination, inside the play area and one cell from
     /// its edges, a cell away from the houses and two from the other lots, with an entrance that
-    /// a road can reach. Every possible lot is scored: far from the other destinations (5 cells
+    /// a road can reach from the rest of the map (`canBeReached`), without shutting in a house
+    /// nearby. Every possible lot is scored: far from the other destinations (5 cells
     /// or more), at a fair distance from the houses of its colour, with some randomness. Nil when
     /// no lot is left.
     /// - Parameter avoid: cells that must stay free (under a motorway).
@@ -457,6 +458,7 @@ public struct GameMap: Sendable, Equatable {
         let area = playArea
         guard area.width >= 4, area.height >= 4 else { return nil }
         let ownHouses = houses.filter { $0.color == color }.map(\.point)
+        let occupied = buildingCells()
         var best: Destination?
         var bestScore = Double.infinity
         for y in (area.minY + 1)...(area.maxY - 2) {
@@ -468,6 +470,14 @@ public struct GameMap: Sendable, Equatable {
                 guard houses.allSatisfy({ probe.distance(to: $0.point) >= 2 }),
                       destinations.allSatisfy({ probe.distance(to: $0) >= 3 }) else { continue }
                 guard let entrance = entrance(of: lot, network: network, avoid: avoid, random: &random) else { continue }
+                // A road can reach the entrance, and the houses nearby that have no road yet
+                // can still be reached.
+                let lotCells = Set(lot)
+                guard canBeReached(entrance, blocked: lotCells, occupied: occupied, network: network, diagonally: true),
+                      houses.allSatisfy({ house in
+                          probe.distance(to: house.point) > 4 || network.degree(at: house.point) > 0
+                              || canBeReached(house.point, blocked: lotCells, occupied: occupied, network: network)
+                      }) else { continue }
                 let destination = Destination(corner: corner, entrance: entrance, color: color)
                 var score = random.nextUnit() * 3
                 if destinations.contains(where: { destination.distance(to: $0) < 5 }) { score += 6 }
@@ -536,9 +546,10 @@ public struct GameMap: Sendable, Equatable {
         }
         // Anywhere in the play area.
         let area = playArea
+        let occupied = buildingCells()
         for _ in 0..<600 {
             let candidate = GridPoint(area.minX + random.index(below: area.width), area.minY + random.index(below: area.height))
-            if fitsHouse(candidate, color: color, network: network, avoid: avoid) { return candidate }
+            if fitsHouse(candidate, color: color, network: network, avoid: avoid, occupied: occupied) { return candidate }
         }
         return nil
     }
@@ -555,6 +566,7 @@ public struct GameMap: Sendable, Equatable {
         var best: GridPoint?
         var bestScore = Double.infinity
         var seen = Set<GridPoint>()
+        let occupied = buildingCells()
         for group in neighbourhoods {
             let members = Set(group)
             for house in group {
@@ -562,7 +574,7 @@ public struct GameMap: Sendable, Equatable {
                     let candidate = GridPoint(house.x + dx, house.y + dy)
                     guard !seen.contains(candidate) else { continue }
                     seen.insert(candidate)
-                    guard fitsHouse(candidate, color: color, network: network, avoid: avoid) else { continue }
+                    guard fitsHouse(candidate, color: color, network: network, avoid: avoid, occupied: occupied) else { continue }
                     var score = random.nextUnit()
                     // In line: the house on the other side continues the row.
                     if members.contains(GridPoint(house.x - dx, house.y - dy)) { score -= 1 }
@@ -593,6 +605,7 @@ public struct GameMap: Sendable, Equatable {
     ) -> GridPoint? {
         let anchors = destinations.filter { $0.color == color }
         let area = playArea
+        let occupied = buildingCells()
         var best: GridPoint?
         var bestScore = Double.infinity
         for y in area.minY...area.maxY {
@@ -604,7 +617,7 @@ public struct GameMap: Sendable, Equatable {
                     guard distance >= 3 && distance <= 10 else { continue }
                 }
                 guard houses.allSatisfy({ $0.point.chebyshevDistance(to: candidate) >= 3 }),
-                      fitsHouse(candidate, color: color, network: network, avoid: avoid) else { continue }
+                      fitsHouse(candidate, color: color, network: network, avoid: avoid, occupied: occupied) else { continue }
                 let score = abs(Double(distance) - 6) * 0.3 + random.nextUnit() * 1.5
                 if score < bestScore {
                     bestScore = score
@@ -616,33 +629,87 @@ public struct GameMap: Sendable, Equatable {
     }
 
     /// A cell where a house of this colour can stand: free land in the play area, a cell away
-    /// from destinations and from houses of other colours, and a free cell or a road on one of
-    /// its four sides and on one side of each house around it, for their driveways. Houses can
-    /// stand back to back in blocks two deep, never three (the middle row would have no side).
-    func fitsHouse(_ candidate: GridPoint, color: BuildingColor, network: RoadNetwork, avoid: Set<GridPoint>) -> Bool {
+    /// from destinations and from houses of other colours, reachable by a road from the rest of
+    /// the map through one of its four sides (`canBeReached`: a free side shut in a pocket does
+    /// not count), and leaving every house nearby that has no road yet reachable too. Houses
+    /// can stand back to back in blocks two deep, never three (the middle row would have no
+    /// free side).
+    /// - Parameter occupied: the cells of all the buildings (`buildingCells()`), when the caller
+    ///   tries many cells in a row.
+    func fitsHouse(
+        _ candidate: GridPoint,
+        color: BuildingColor,
+        network: RoadNetwork,
+        avoid: Set<GridPoint>,
+        occupied: Set<GridPoint>? = nil
+    ) -> Bool {
         guard playArea.contains(candidate), isFree(candidate, network: network), !avoid.contains(candidate),
               landAround(candidate) >= 3 else { return false }
         guard destinations.allSatisfy({ $0.distance(to: candidate) >= 2 }) else { return false }
-        var neighbours: [GridPoint] = []
-        for house in houses where house.point.chebyshevDistance(to: candidate) <= 1 {
-            if house.color != color { return false }
-            neighbours.append(house.point)
-        }
-        guard hasAccess(candidate, extra: candidate) else { return false }
-        for house in neighbours where !hasAccess(house, extra: candidate) {
+        for house in houses where house.point.chebyshevDistance(to: candidate) <= 1 && house.color != color {
             return false
+        }
+        let occupied = occupied ?? buildingCells()
+        let blocked: Set<GridPoint> = [candidate]
+        guard canBeReached(candidate, blocked: blocked, occupied: occupied, network: network) else { return false }
+        // The houses around it that have no road yet must still be reachable.
+        for house in houses where house.point.chebyshevDistance(to: candidate) <= 2 && network.degree(at: house.point) == 0 {
+            if !canBeReached(house.point, blocked: blocked, occupied: occupied, network: network) { return false }
         }
         return true
     }
 
-    /// True when a cell on one of the four sides of `cell` can take its driveway: land in the
-    /// play area without a building (nor `extra`, a building about to be placed), free or with a
-    /// road already. A street can pass under a motorway, so `avoid` does not matter here.
-    private func hasAccess(_ cell: GridPoint, extra: GridPoint) -> Bool {
-        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let neighbour = GridPoint(cell.x + dx, cell.y + dy)
-            if neighbour != extra, playArea.contains(neighbour), terrain[neighbour] == .land, !isBuilding(neighbour) {
-                return true
+    /// The cells of all the houses and destination lots.
+    func buildingCells() -> Set<GridPoint> {
+        var cells = Set(houses.map(\.point))
+        for destination in destinations {
+            cells.formUnion(destination.cells)
+        }
+        return cells
+    }
+
+    /// Free cells a building needs around it before a road can surely reach it from elsewhere.
+    static let minimumRoom = 12
+
+    /// True when a road can reach `cell` from the rest of the map: from a free cell on one of
+    /// its four sides (on any side, diagonals too, with `diagonally`), at least `minimumRoom`
+    /// free cells or an existing road can be reached, moving straight or diagonally, without
+    /// crossing a building (nor the `blocked` cells, buildings about to be placed), water, a
+    /// hill or the edge of the play area. A free side shut in a small pocket does not count:
+    /// a road there would lead nowhere. Water and hills are not crossed, so the answer does
+    /// not depend on the bridges or tunnels in stock. A street can pass under a motorway.
+    func canBeReached(
+        _ cell: GridPoint,
+        blocked: Set<GridPoint>,
+        occupied: Set<GridPoint>,
+        network: RoadNetwork,
+        diagonally: Bool = false
+    ) -> Bool {
+        func open(_ point: GridPoint) -> Bool {
+            playArea.contains(point) && terrain[point] == .land && !occupied.contains(point) && !blocked.contains(point)
+        }
+        let straight = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        let all = straight + [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+        var queue: [GridPoint] = []
+        var seen = Set<GridPoint>()
+        for (dx, dy) in diagonally ? all : straight {
+            let side = GridPoint(cell.x + dx, cell.y + dy)
+            if open(side) && !seen.contains(side) {
+                seen.insert(side)
+                queue.append(side)
+            }
+        }
+        var head = 0
+        while head < queue.count {
+            let current = queue[head]
+            head += 1
+            if network.degree(at: current) > 0 || seen.count >= Self.minimumRoom { return true }
+            for (dx, dy) in all {
+                let next = GridPoint(current.x + dx, current.y + dy)
+                if open(next) && !seen.contains(next) {
+                    seen.insert(next)
+                    queue.append(next)
+                }
             }
         }
         return false

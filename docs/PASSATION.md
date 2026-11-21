@@ -57,7 +57,7 @@ traffic-simulation/
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
 │   │   ├── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score, rejeu
 │   │   └── GameRecord.swift      # partie sauvegardée : graine, règles, actions numérotées par pas
-│   └── Tests/                    # 79 tests Swift Testing en 16 suites (moteur et jeu)
+│   └── Tests/                    # 81 tests Swift Testing en 16 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -212,6 +212,37 @@ Estimation sur le code : environ 3 000 ordres de dessin par image en fin de part
 
 Mesure sur appareil sans Mac : Réglages > Batterie (activité par app) après une session de même durée, luminosité fixe ; comparer 0.7.0 et 0.7.1, ambiance activée ou non. Piste suivante si besoin : MetricKit (`MXMetricManager`, rapports quotidiens de processeur, d'affichage et de temps d'exécution) affiché dans les réglages.
 
+## Maisons inaccessibles (0.7.2)
+
+Constat de Laurent sur iPad (0.7.x, qui compile et tourne) : une maison rose collée au bord haut de la zone ouverte, dont le seul côté libre était une case enfermée entre le bord et deux maisons ; aucune route ne pouvait l'atteindre.
+
+- Cause : la règle de la 0.7.0 vérifiait seulement qu'une maison avait un côté libre, pas que ce côté menait au reste de la carte.
+- `GameMap.canBeReached(_:blocked:occupied:network:diagonally:)` : depuis un côté libre (les quatre côtés pour une maison, les huit pour l'entrée d'une destination), une recherche en largeur en ligne droite et en diagonale doit atteindre au moins `minimumRoom` = 12 cases libres ou une route existante, sans traverser de bâtiment, d'eau, de colline ni le bord de la zone ouverte (indépendant des ponts et tunnels en stock).
+- `fitsHouse` : la maison doit être atteignable, et les maisons à 2 cases ou moins encore sans route doivent le rester. `spotForDestination` : l'entrée doit être atteignable, et les maisons sans route à 4 cases ou moins du lot doivent le rester. `buildingCells()` est calculé une fois par recherche d'emplacement.
+- Prototype Python : avec l'ancienne règle, 11 maisons inaccessibles dans 6 parties sur 30 (21 jours sans route) ; avec la nouvelle, aucune sur 60 parties (30 sans route, 30 avec le joueur automatique, 49 jours).
+- `GameRecord.currentFormat` = 6 (le placement change : une partie en cours d'une version antérieure est ignorée). Tests : « A house is never shut in », et vérification d'accessibilité de chaque bâtiment dans le test des quartiers.
+
+## Choix de la récompense (0.7.3)
+
+Retour de Laurent : les récompenses « annoncées » n'arrivaient pas dans la barre du bas. Après vérification du circuit (choix, inventaire, affichage, sauvegarde), ce n'était pas un bug : la carte de fin de semaine propose deux récompenses et n'en donne qu'une, ce qui n'était pas assez clair.
+
+- Carte de récompense : « Prends une seule récompense parmi ces deux », chaque option avec le dessin de sa tuile (`Reward.item`, `InventoryItem.picture`), un bouton « Prendre » et « ou » entre les deux, puis « Elle s'ajoute à la tuile du même nom, en bas de l'écran ».
+- Après le choix, la tuile qui a reçu la récompense brille en jaune et grossit pendant 4 s (`GameModel.highlightedItem`) ; la barre défile pour l'amener à l'écran (`ScrollViewReader`).
+- Textes des récompenses Ponts et Tunnels mis à jour (7 et 8 cases, tunnels qui tournent), légende et tutoriel.
+- Aucune règle ni format de sauvegarde changé (6). Si Laurent préfère recevoir les deux récompenses, c'est une ligne dans `GameSession.chooseReward` (ou un réglage réservé au mode Détendu).
+
+## Récompenses adaptées à la carte (0.7.4)
+
+Remarque de Laurent : proposer des tunnels en semaine 2 sur une carte presque sans colline ne sert à rien.
+
+- `GameSession.offerRewards` tire deux récompenses différentes au hasard **pondéré** par `rewardWeight(_:)` (poids 0 : jamais proposée) :
+  - ponts et tunnels : selon `housesCutOff()`, le nombre de maisons dont la ligne droite vers la destination de leur couleur la plus proche traverse de l'eau (ou une colline). 0 maison : jamais proposé ; sinon 0,25 + 0,22 par maison, au plus 2 (environ 0,5 pour une maison, 2 à partir de huit) ;
+  - giratoires et feux : 1 à 2 selon les carrefours de trois routes ou plus encore sans équipement (0,3 s'il n'y en a aucun) ;
+  - autoroute : 1 ; tronçons : 1, ou 2 s'il en reste moins de 15 ;
+  - chaque exemplaire déjà en stock divise le poids (1 / (1 + 0,6 par exemplaire)), sauf pour les tronçons.
+- Un simple comptage des cases de colline ou d'eau dans la zone ouverte ne suffisait pas : presque toutes les cartes en ont au moins six dès la semaine 2. Prototype Python (40 parties, sans route) : tunnels utiles en semaine 2 dans 57 à 85 % des cartes selon le type, souvent pour une seule maison (poids faible), dans toutes en semaine 7 ; ponts rarement utiles au début sur les cartes côte (14 % en semaine 2).
+- Textes : carte de récompense et légende. `GameRecord.currentFormat` = 7 (le tirage change). Test « Rewards fit the map ».
+
 ## État des versions
 
 ### 0.1.0 (20 novembre 2026) : moteur et banc d'essai
@@ -281,6 +312,18 @@ Livrée avant la vérification de la 0.6.0 sur Codemagic (choix de Laurent). Voi
 ### 0.7.1 (21 novembre 2026) : consommation d'énergie
 
 Voir « Consommation d'énergie (0.7.1) ». Aucun changement de règles ni de format de sauvegarde (5). `GameCanvas.swift` réécrit en couches, `MapPieces` (`lotLayout`, `houseBody`, `houseCars`, `houseWaiting`, `CarBatch`), `GameModel` (boucle, `groundVersion`, `roundabouts`, `glints`, `lowPower`, `isActive`), `BenchModel`, `MapDecor.glints(awayFrom:)`, `Simulation.pendingTripsByOrigin()`, texte des réglages.
+
+### 0.7.2 (21 novembre 2026) : maisons inaccessibles
+
+La 0.7.x compile et tourne sur iPad. Correctif du placement des bâtiments (voir « Maisons inaccessibles (0.7.2) »). 80 tests en 16 suites.
+
+### 0.7.3 (21 novembre 2026) : choix de la récompense
+
+Voir « Choix de la récompense (0.7.3) ». Fichiers : `GameModel.swift`, `GameView.swift`, `LegendView.swift`, `TutorialView.swift`.
+
+### 0.7.4 (21 novembre 2026) : récompenses adaptées à la carte
+
+Voir « Récompenses adaptées à la carte (0.7.4) ». 81 tests en 16 suites.
 
 ## Pièges connus et règles
 
