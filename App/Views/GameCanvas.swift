@@ -91,11 +91,8 @@ struct MapFrame {
         viewHeight = Double(size.height)
         scale = camera.scale(viewWidth: viewWidth, viewHeight: viewHeight)
         side = RoadNetwork.cellSize * scale
-        transform = CGAffineTransform(
-            a: scale, b: 0, c: 0, d: scale,
-            tx: viewWidth / 2 - camera.centerX * scale,
-            ty: viewHeight / 2 - camera.centerY * scale
-        )
+        let origin = camera.origin(viewWidth: viewWidth, viewHeight: viewHeight)
+        transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: origin.x, ty: origin.y)
     }
 
     func point(_ x: Double, _ y: Double) -> CGPoint {

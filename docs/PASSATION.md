@@ -57,7 +57,7 @@ traffic-simulation/
 │   │   ├── MapCamera.swift       # zoom et centre, conversions écran-carte
 │   │   ├── GameSession.swift     # partie : règles (GameRules), bâtiments, demandes, score, rejeu
 │   │   └── GameRecord.swift      # partie sauvegardée : graine, règles, actions numérotées par pas
-│   └── Tests/                    # 81 tests Swift Testing en 16 suites (moteur et jeu)
+│   └── Tests/                    # 83 tests Swift Testing en 16 suites (moteur et jeu)
 ├── Config/                       # Base.xcconfig, PrivacyInfo.xcprivacy
 ├── scripts/                      # codemagic_prepare.sh, testflight.sh (repris de Bobine)
 ├── docs/                         # MISE-EN-ROUTE.md, PASSATION.md
@@ -261,6 +261,15 @@ Constat de Laurent (iPad, 0.7.4) : impossible de dépasser la semaine 2, des des
 - Deux défauts du joueur automatique du prototype, corrigés avant de conclure : il ne reliait pas les destinations supplémentaires, et il préférait de très longs détours sur les routes existantes à quelques tronçons neufs (route existante comptée à 35 % au lieu de presque rien).
 - `GameRecord.currentFormat` = 8 (partie en cours d'une version antérieure ignorée).
 
+## Marges et récompenses (0.7.6)
+
+Retour de Laurent (0.7.5) : semaine 11 atteinte, mais (1) le badge du score et de l'horloge masquait des maisons et des routes dans le coin de la carte ; (2) aucune autoroute proposée en 11 semaines, et 313 tronçons accumulés alors que la carte était pleine.
+
+- **Marges de la caméra** (`MapCamera.setMargins`, `origin`) : à zoom 1, la zone ouverte tient dans la vue moins 66 points en haut (score, horloge), 76 à droite (outils), 10 ailleurs ; zoomé, on peut toujours amener un bord de la zone jusqu'à la marge, donc sortir de sous les commandes ce qui s'y trouve. Marges posées par `MapCamera.setFocus(area:)` (`GameModel.swift`) ; `MapFrame` utilise `camera.origin`. Sans marge (tests), comportement inchangé.
+- **Autoroute garantie** : `GameRules.motorwayEvery` = 3 ; si les deux semaines précédentes n'en ont pas proposé, une autoroute fait partie des deux récompenses (`roundsWithoutMotorway`). Son poids passe de 1 à 1,5.
+- **Tronçons en récompense** selon le stock : poids 2 sous 15, 1 jusqu'à 60, 0,3 jusqu'à 150, jamais au-delà.
+- `GameRecord.currentFormat` = 9. Tests : « Margins keep the focus clear of the controls », « A motorway is offered at least every third week ».
+
 ## État des versions
 
 ### 0.1.0 (20 novembre 2026) : moteur et banc d'essai
@@ -346,6 +355,10 @@ Voir « Récompenses adaptées à la carte (0.7.4) ». 81 tests en 16 suites. Pr
 ### 0.7.5 (22 novembre 2026) : équilibrage
 
 La 0.7.4 compile et tourne. Voir « Équilibrage (0.7.5) ».
+
+### 0.7.6 (22 novembre 2026) : marges et récompenses
+
+La 0.7.5 compile et tourne : semaine 11 atteinte. Voir « Marges et récompenses (0.7.6) ».
 
 ## Pièges connus et règles
 

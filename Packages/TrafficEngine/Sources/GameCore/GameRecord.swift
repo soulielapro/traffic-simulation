@@ -33,8 +33,9 @@ public struct GameRecord: Codable, Sendable, Equatable {
     /// motorways, in 0.6.0; 5: kinds of map with hills, denser neighbourhoods, turning tunnels and
     /// longer bridges, in 0.7.0; 6: buildings only where a road can reach them, in 0.7.2;
     /// 7: rewards drawn according to the map, in 0.7.4; 8: demand and cars rebalanced, closer
-    /// neighbourhoods, in 0.7.5).
-    public static let currentFormat = 8
+    /// neighbourhoods, in 0.7.5; 9: a motorway offered every third week at least, fewer road
+    /// tiles when the stock is large, in 0.7.6).
+    public static let currentFormat = 9
 
     public var format: Int
     /// Seed of the map (terrain) and of the game.

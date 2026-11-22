@@ -804,8 +804,10 @@ final class GameModel {
 }
 
 extension MapCamera {
-    /// Fits the view to an area of cells.
+    /// Fits the view to an area of cells, leaving room for the controls drawn over the map:
+    /// the score and week clock at the top, the tool buttons on the right.
     mutating func setFocus(area: CellRect) {
+        setMargins(top: 66, left: 10, bottom: 10, right: 76)
         let cell = RoadNetwork.cellSize
         setFocus(
             minX: Double(area.minX) * cell,

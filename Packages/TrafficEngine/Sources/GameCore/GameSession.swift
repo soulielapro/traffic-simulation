@@ -85,6 +85,8 @@ public struct GameRules: Sendable, Equatable, Codable {
     public var startingAreaWidth: Int
     public var startingAreaHeight: Int
     public var areaGrowthPerWeek: Int
+    /// A motorway is among the rewards offered at least once in this many weeks.
+    public var motorwayEvery: Int
 
     public init(
         dayLength: Double = 120,
@@ -108,7 +110,8 @@ public struct GameRules: Sendable, Equatable, Codable {
         extraDestinationInterval: Int = 6,
         startingAreaWidth: Int = 20,
         startingAreaHeight: Int = 14,
-        areaGrowthPerWeek: Int = 2
+        areaGrowthPerWeek: Int = 2,
+        motorwayEvery: Int = 3
     ) {
         self.dayLength = dayLength
         self.startingStock = startingStock
@@ -132,6 +135,7 @@ public struct GameRules: Sendable, Equatable, Codable {
         self.startingAreaWidth = startingAreaWidth
         self.startingAreaHeight = startingAreaHeight
         self.areaGrowthPerWeek = areaGrowthPerWeek
+        self.motorwayEvery = motorwayEvery
     }
 
     /// The area open to building during a week, in the middle of a map of the given size.
@@ -220,6 +224,8 @@ public final class GameSession {
     private var nextHouseTime: Double
     private var startedColors = 0
     private var extraDestinations = 0
+    /// Weekly rewards offered in a row without a motorway.
+    private var roundsWithoutMotorway = 0
     /// When a new colour or an extra destination found no room, the next try (the play area
     /// grows, roads get erased).
     private var nextDestinationAttempt = 0.0
@@ -541,6 +547,11 @@ public final class GameSession {
     private func offerRewards() {
         var pool = Reward.pool.map { (reward: $0, weight: rewardWeight($0)) }.filter { $0.weight > 0 }
         var offer: [Reward] = []
+        // A motorway at least every third week: they matter more and more as the map grows.
+        if roundsWithoutMotorway >= rules.motorwayEvery - 1,
+           let index = pool.firstIndex(where: { if case .motorway = $0.reward { return true } else { return false } }) {
+            offer.append(pool.remove(at: index).reward)
+        }
         while offer.count < 2 && !pool.isEmpty {
             let total = pool.reduce(0) { $0 + $1.weight }
             var draw = random.nextUnit() * total
@@ -554,6 +565,8 @@ public final class GameSession {
             }
             offer.append(pool.remove(at: chosen).reward)
         }
+        let hasMotorway = offer.contains { if case .motorway = $0 { return true } else { return false } }
+        roundsWithoutMotorway = hasMotorway ? 0 : roundsWithoutMotorway + 1
         offeredRewards = offer
         stock += rules.weeklyStock
         phase = .choosingReward
@@ -598,7 +611,10 @@ public final class GameSession {
     ///   the hills;
     /// - roundabouts and traffic lights: 1 to 2 with the junctions of three roads or more that
     ///   have no equipment yet (0.3 without any junction);
-    /// - a motorway: 1; road tiles: 1, or 2 when fewer than 15 are left;
+    /// - a motorway: 1.5, and always among the two offered every `GameRules.motorwayEvery`
+    ///   weeks at least;
+    /// - road tiles: 2 when fewer than 15 are left, 1 up to 60, 0.3 up to 150, then never (a
+    ///   large stock is useless once the map is full);
     /// - each one already in stock divides the weight (1 / (1 + 0.6 per item)), road tiles apart.
     public func rewardWeight(_ reward: Reward) -> Double {
         func need(_ houses: Int) -> Double {
@@ -617,8 +633,11 @@ public final class GameSession {
         case .tunnels: return need(housesCutOff().byHills) * owned(inventory.tunnels)
         case .roundabouts: return junctionNeed() * owned(inventory.roundabouts)
         case .trafficLights: return junctionNeed() * owned(inventory.trafficLights)
-        case .motorway: return owned(inventory.motorways)
-        case .roadTiles: return stock < 15 ? 2 : 1
+        case .motorway: return 1.5 * owned(inventory.motorways)
+        case .roadTiles:
+            if stock < 15 { return 2 }
+            if stock <= 60 { return 1 }
+            return stock <= 150 ? 0.3 : 0
         }
     }
 

@@ -262,6 +262,26 @@ struct CameraTests {
         #expect(abs(edge.x) < 1e-6)
     }
 
+    @Test("Margins keep the focus clear of the controls, yet every part of it can be brought out")
+    func margins() {
+        var camera = MapCamera(worldWidth: 1000, worldHeight: 700)
+        camera.setMargins(top: 60, left: 10, bottom: 10, right: 80)
+        let topLeft = camera.toScreen(0, 0, viewWidth: 1000, viewHeight: 700)
+        let bottomRight = camera.toScreen(1000, 700, viewWidth: 1000, viewHeight: 700)
+        #expect(topLeft.x >= 10 && topLeft.y >= 60)
+        #expect(bottomRight.x <= 920 && bottomRight.y <= 690)
+        // There and back.
+        let world = camera.toWorld(500, 300, viewWidth: 1000, viewHeight: 700)
+        let screen = camera.toScreen(world.x, world.y, viewWidth: 1000, viewHeight: 700)
+        #expect(abs(screen.x - 500) < 1e-9 && abs(screen.y - 300) < 1e-9)
+        // Zoomed in and dragged as far as possible: the corner under the score comes out.
+        camera.setZoom(3, viewWidth: 1000, viewHeight: 700)
+        camera.pan(dx: -100_000, dy: 100_000, viewWidth: 1000, viewHeight: 700)
+        let corner = camera.toScreen(1000, 0, viewWidth: 1000, viewHeight: 700)
+        #expect(abs(corner.x - 920) < 1e-6)
+        #expect(abs(corner.y - 60) < 1e-6)
+    }
+
     @Test("Zoom stays between 1 and 4, and the map cannot be dragged away")
     func limits() {
         var camera = MapCamera(worldWidth: 1000, worldHeight: 700)
@@ -540,6 +560,37 @@ struct EquipmentTests {
         #expect(session.equip(.automatic, at: junction))
         #expect(session.inventory.roundabouts == 1)
         #expect(session.junctionControl(at: junction) == .automatic)
+    }
+
+    @Test("A motorway is offered at least every third week; no road tiles once the stock is large")
+    func motorwaysAndTiles() {
+        func isMotorway(_ reward: Reward) -> Bool {
+            if case .motorway = reward { return true }
+            return false
+        }
+        func isTiles(_ reward: Reward) -> Bool {
+            if case .roadTiles = reward { return true }
+            return false
+        }
+        // Many motorways in stock: their weight is low, yet one comes up every third week.
+        let rules = GameRules(dayLength: 5, startingStock: 200, startingInventory: Inventory(motorways: 20), spawnsBuildings: false)
+        let session = GameSession(map: testMap(), rules: rules, seed: 9)
+        #expect(session.rewardWeight(.motorway(1)) < session.rewardWeight(.roundabouts(1)))
+        #expect(session.rewardWeight(.roadTiles(15)) == 0)
+        var offers: [[Reward]] = []
+        for _ in 0..<9 {
+            session.advance(by: 40)
+            guard session.phase == .choosingReward else { break }
+            offers.append(session.offeredRewards)
+            // Never takes the motorway, so that its weight stays the same.
+            let index = session.offeredRewards.firstIndex { !isMotorway($0) } ?? 0
+            session.chooseReward(index)
+        }
+        #expect(offers.count == 9)
+        for start in 0...(offers.count - 3) {
+            #expect(offers[start..<(start + 3)].contains { $0.contains(where: isMotorway) })
+        }
+        #expect(!offers.joined().contains(where: isTiles))
     }
 
     @Test("Rewards fit the map: no tunnel or bridge unless a hill or water cuts a house off, less of what is in stock")
