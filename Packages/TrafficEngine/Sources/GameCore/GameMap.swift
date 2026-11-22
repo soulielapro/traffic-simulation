@@ -519,7 +519,7 @@ public struct GameMap: Sendable, Equatable {
     /// A free cell for a new house of a colour. Houses grow in neighbourhoods: three times out
     /// of four a house joins a neighbourhood of its colour that has fewer than
     /// `neighbourhoodSize` houses, next to one of them and preferably in line, so that a single
-    /// street can serve the row; otherwise it starts a new neighbourhood 3 to 10 cells from a
+    /// street can serve the row; otherwise it starts a new neighbourhood 3 to 7 cells from a
     /// destination of its colour, away from the other houses. Neighbourhoods of different
     /// colours keep a cell between them and end up mixed over the map, so that their roads
     /// cross. Nil when the map is too crowded.
@@ -595,7 +595,7 @@ public struct GameMap: Sendable, Equatable {
         return best
     }
 
-    /// A free cell 3 to 10 cells from a destination of the colour (anywhere when it has none),
+    /// A free cell 3 to 7 cells from a destination of the colour (anywhere when it has none),
     /// at least 3 cells from every house, preferably about 6 cells from the destination.
     private func spotStartingNeighbourhood(
         color: BuildingColor,
@@ -614,7 +614,9 @@ public struct GameMap: Sendable, Equatable {
                 var distance = 6
                 if !anchors.isEmpty {
                     distance = anchors.map { $0.distance(to: candidate) }.min() ?? 6
-                    guard distance >= 3 && distance <= 10 else { continue }
+                    // Not further: the cars must come back home fast enough to serve the
+                    // demand (2 to 3 minutes for a round trip at most, see the balance notes).
+                    guard distance >= 3 && distance <= 7 else { continue }
                 }
                 guard houses.allSatisfy({ $0.point.chebyshevDistance(to: candidate) >= 3 }),
                       fitsHouse(candidate, color: color, network: network, avoid: avoid, occupied: occupied) else { continue }

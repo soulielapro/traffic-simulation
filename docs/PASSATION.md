@@ -243,6 +243,24 @@ Remarque de Laurent : proposer des tunnels en semaine 2 sur une carte presque sa
 - Un simple comptage des cases de colline ou d'eau dans la zone ouverte ne suffisait pas : presque toutes les cartes en ont au moins six dès la semaine 2. Prototype Python (40 parties, sans route) : tunnels utiles en semaine 2 dans 57 à 85 % des cartes selon le type, souvent pour une seule maison (poids faible), dans toutes en semaine 7 ; ponts rarement utiles au début sur les cartes côte (14 % en semaine 2).
 - Textes : carte de récompense et légende. `GameRecord.currentFormat` = 7 (le tirage change). Test « Rewards fit the map ».
 
+## Équilibrage (0.7.5)
+
+Constat de Laurent (iPad, 0.7.4) : impossible de dépasser la semaine 2, des destinations débordent sans bouchon et aucun équipement n'y change rien.
+
+- Cause, arithmétique : depuis la 0.6.0 les quartiers apparaissent à 3-10 cases de leur destination et les routes font des détours. Distance médiane maison-destination par la route : environ 700 m (80e centile 1,1 km), soit un aller-retour de 3 à 4 minutes. Avec 0,6 demande par minute et par maison (jusqu'à 0,9 avec la croissance) et 2 voitures, il faudrait un aller-retour de moins de 2 minutes.
+- Modèle de file d'attente (`proto/balance.py`) : chaque destination reçoit ses pins, servis par les voitures des maisons de sa couleur (la plus proche disponible), sur les routes du joueur automatique, sans aucun bouchon (aller = 14 s + distance à 8 m/s ; parking 4 s). 20 cartes, 49 jours :
+
+| Règles | Fluide : parties perdues | Voitures 20 % plus lentes |
+|---|---|---|
+| 0.7.4 : 0,6/min, +4 %/jour plafonné à 1,5, 2 voitures, quartiers à 3-10 cases | 20/20, jour médian 11-12 | 20/20, jour médian 10 |
+| 0,3/min, +3 %/jour plafonné à 1,5, 3 voitures, quartiers à 3-7 cases (0.7.5) | 0/20 | 2/20, pas avant le jour 39 |
+| 0,3/min, +4 %/jour plafonné à 1,6, 3 voitures | 1/20 (jour 47) | 4/20 |
+| 0,35/min, +3 %/jour plafonné à 1,4, 3 voitures | 0/20 | 4/20 |
+
+- Retenu : `pinsPerMinutePerHouse` 0,3 ; `demandGrowthPerDay` 0,03 ; `maximumDemandGrowth` 1,5 (atteint au jour 18) ; `carsPerHouse` 3 ; nouveaux quartiers à 3-7 cases d'une destination de leur couleur (`spotStartingNeighbourhood`). Détendu et Difficile deviennent relatifs : 0,75 et 1,3 fois la demande normale. Trois voitures garées dessinées devant les maisons ; légende (« 3 par maison »).
+- Deux défauts du joueur automatique du prototype, corrigés avant de conclure : il ne reliait pas les destinations supplémentaires, et il préférait de très longs détours sur les routes existantes à quelques tronçons neufs (route existante comptée à 35 % au lieu de presque rien).
+- `GameRecord.currentFormat` = 8 (partie en cours d'une version antérieure ignorée).
+
 ## État des versions
 
 ### 0.1.0 (20 novembre 2026) : moteur et banc d'essai
@@ -325,12 +343,17 @@ Voir « Choix de la récompense (0.7.3) ». Fichiers : `GameModel.swift`, `GameV
 
 Voir « Récompenses adaptées à la carte (0.7.4) ». 81 tests en 16 suites. Premier passage Codemagic : le jeu compile, le test « Rewards fit the map » ne compilait pas (quantités manquantes sur les récompenses), corrigé.
 
+### 0.7.5 (22 novembre 2026) : équilibrage
+
+La 0.7.4 compile et tourne. Voir « Équilibrage (0.7.5) ».
+
 ## Pièges connus et règles
 
 - Codemagic refuse les noms de groupe `app_store` et `app_store_2` (déjà pris par les autres applis) : Traffic Simulation utilise `app_store_3`.
 - Dépôt sur GitHub par glisser-déposer : environ 100 fichiers maximum par envoi ; les fichiers `.gitignore` et `.gitattributes` peuvent être masqués dans l'Explorateur Windows.
 - Un fichier qui utilise `JSONEncoder`, `JSONDecoder`, `Date` ou `FileManager` doit faire `import Foundation` lui-même (tests compris) : l'import de `TrafficEngine` ou `GameCore` ne suffit pas (erreur « cannot find 'JSONEncoder' in scope » en 0.5.2).
 - Les cas de `Reward` portent leur quantité : écrire `.tunnels(1)`, pas `.tunnels` (erreur « member 'tunnels' expects argument of type 'Int' » dans les tests de la 0.7.4).
+- Avant de changer la demande, le nombre de voitures ou la distance des quartiers, refaire tourner `proto/balance.py` (modèle de file d'attente sur les routes du joueur automatique) : une partie sans bouchon doit tenir au moins 7 semaines.
 - Le compteur `safetyInterventions` doit rester à 0 : une valeur positive signale un défaut du modèle de conduite (chevauchement ou franchissement de ligne d'arrêt corrigé de force).
 - Dans le moteur, ne jamais parcourir un `Set` ou un `Dictionary` d'une façon qui influence la simulation (ordre aléatoire d'un lancement à l'autre) : trier d'abord.
 - Tout ce qui change l'aspect de la partie immobile de la carte (décor, routes, bâtiments, giratoires, zone ouverte) doit incrémenter `GameModel.groundVersion`, sinon `MapGroundLayer` garde l'ancien dessin (c'est fait dans `updateScenery` et `equip`).

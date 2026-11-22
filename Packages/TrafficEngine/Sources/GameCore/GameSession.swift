@@ -54,11 +54,12 @@ public struct GameRules: Sendable, Equatable, Codable {
     /// Houses counted for the demand even when fewer are connected (at most the houses of the
     /// colour): a destination asks for visits from the start.
     public var minimumDemandHouses: Int
-    /// Growth of the demand per house, each day (0.04: +4 % a day)...
+    /// Growth of the demand per house, each day (0.03: +3 % a day)...
     public var demandGrowthPerDay: Double
-    /// ...up to this factor (1.5: +50 %, reached on day 13 with the defaults). Bounded so that
-    /// two cars per house can keep up when the roads are short and fluid: the game is then lost
-    /// to traffic jams, not to arithmetic.
+    /// ...up to this factor (1.5: +50 %, reached on day 18 with the defaults). With 0.3 demand
+    /// a minute, 3 cars per house and houses 3 to 7 cells from their destination (round trips
+    /// of 2 to 4 minutes on fluid roads), the cars keep up: the game is lost to traffic jams,
+    /// not to arithmetic (see "Équilibrage (0.7.5)" in the handover notes).
     public var maximumDemandGrowth: Double
     /// From this many demands still waiting for a car, a destination overflows and its
     /// countdown runs. Demands with a car on its way do not count.
@@ -91,10 +92,10 @@ public struct GameRules: Sendable, Equatable, Codable {
         dailyStock: Int = 8,
         weeklyStock: Int = 20,
         startingInventory: Inventory = Inventory(roundabouts: 1, bridges: 2),
-        carsPerHouse: Int = 2,
-        pinsPerMinutePerHouse: Double = 0.6,
+        carsPerHouse: Int = 3,
+        pinsPerMinutePerHouse: Double = 0.3,
         minimumDemandHouses: Int = 2,
-        demandGrowthPerDay: Double = 0.04,
+        demandGrowthPerDay: Double = 0.03,
         maximumDemandGrowth: Double = 1.5,
         overflowPins: Int = 8,
         overflowDelay: Double = 60,

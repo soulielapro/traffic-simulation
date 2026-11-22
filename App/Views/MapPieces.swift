@@ -524,13 +524,14 @@ enum MapPieces {
         context.fill(Path(rect(in: cell, 0.58, 0.31, 0.66, 0.4)), with: .color(GameStyle.chimney))
     }
 
-    /// Adds the cars parked in front of a house (at most two) to a batch.
+    /// Adds the cars parked in front of a house (at most three) to a batch.
     static func houseCars(into batch: inout CarBatch, cell: CGRect, count: Int, colorIndex: Int) {
         let side = Double(cell.width)
-        for index in 0..<min(max(count, 0), 2) {
-            let x = Double(cell.minX) + (index == 0 ? 0.33 : 0.67) * side
+        let shown = min(max(count, 0), 3)
+        for index in 0..<shown {
+            let x = Double(cell.minX) + (0.5 + (Double(index) - Double(shown - 1) / 2) * 0.27) * side
             let y = Double(cell.minY) + 0.82 * side
-            batch.add(center: CGPoint(x: x, y: y), heading: 0, length: side * 0.24, colorIndex: colorIndex)
+            batch.add(center: CGPoint(x: x, y: y), heading: 0, length: side * 0.22, colorIndex: colorIndex)
         }
     }
 

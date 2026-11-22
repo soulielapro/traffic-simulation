@@ -304,13 +304,14 @@ struct GameSessionTests {
 
     @Test("Once connected, cars serve the demands, score, and drive back home")
     func servingDemands() {
-        // About one demand a minute: two cars keep up (a round trip takes about two minutes).
+        // About one demand a minute: the cars of the house keep up (a round trip takes about
+        // two minutes).
         let session = GameSession(map: testMap(), rules: fixedRules(pinsPerMinute: 1), seed: 1)
         let plan = session.plan(cells: straight(1, 1, 10))
         #expect(plan.cost == 9)
         #expect(session.build(plan) == 9)
         #expect(session.stock == 11)
-        #expect(session.houseStatuses[0].carsAtHome == 2)
+        #expect(session.houseStatuses[0].carsAtHome == session.rules.carsPerHouse)
         var sawParked = false
         for _ in 0..<300 {
             session.advance(by: 1)
@@ -319,7 +320,7 @@ struct GameSessionTests {
         #expect(sawParked)
         #expect(session.score >= 3)
         #expect(session.phase == .playing)
-        #expect(session.houseStatuses[0].carsAway <= 2)
+        #expect(session.houseStatuses[0].carsAway <= session.rules.carsPerHouse)
         #expect(session.simulation.statistics.safetyInterventions == 0)
     }
 

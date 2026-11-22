@@ -32,8 +32,9 @@ public struct GameRecord: Codable, Sendable, Equatable {
     /// a play area that grows, destinations on 2 x 2 lots, neighbourhoods of houses, raised
     /// motorways, in 0.6.0; 5: kinds of map with hills, denser neighbourhoods, turning tunnels and
     /// longer bridges, in 0.7.0; 6: buildings only where a road can reach them, in 0.7.2;
-    /// 7: rewards drawn according to the map, in 0.7.4).
-    public static let currentFormat = 7
+    /// 7: rewards drawn according to the map, in 0.7.4; 8: demand and cars rebalanced, closer
+    /// neighbourhoods, in 0.7.5).
+    public static let currentFormat = 8
 
     public var format: Int
     /// Seed of the map (terrain) and of the game.

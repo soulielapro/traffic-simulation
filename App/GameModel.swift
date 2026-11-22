@@ -109,13 +109,13 @@ enum Difficulty: String, CaseIterable, Identifiable {
         var rules = GameRules()
         switch self {
         case .relaxed:
-            rules.pinsPerMinutePerHouse = 0.45
+            rules.pinsPerMinutePerHouse *= 0.75
             rules.overflowDelay = 90
             rules.startingStock = 45
         case .normal:
             break
         case .hard:
-            rules.pinsPerMinutePerHouse = 0.8
+            rules.pinsPerMinutePerHouse *= 1.3
             rules.overflowDelay = 45
             rules.startingStock = 30
             rules.dailyStock = 6

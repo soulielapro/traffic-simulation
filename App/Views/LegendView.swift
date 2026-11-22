@@ -121,7 +121,7 @@ enum LegendPicture: Sendable {
         let carLength = side * 0.27
         switch self {
         case .house:
-            MapPieces.house(context, cell: layout.cell(0.2, 0.2), colors: Self.blue, waiting: 0, parked: 2)
+            MapPieces.house(context, cell: layout.cell(0.2, 0.2), colors: Self.blue, waiting: 0, parked: 3)
         case .destination:
             var paths = MapPieces.RoadPaths()
             paths.streets = layout.line((0, 1.8), (0.8, 1.8))
@@ -318,7 +318,7 @@ struct LegendView: View {
         NavigationStack {
             List {
                 Section("Bâtiments") {
-                    row(.house, "Maison", "Les voitures partent d'ici (deux par maison) vers une destination de la même couleur ; celles qui sont garées devant sont disponibles. Une seule route peut la desservir. Les maisons poussent en quartiers, parfois dos à dos, souvent loin de leur destination.")
+                    row(.house, "Maison", "Les voitures partent d'ici (\(GameRules().carsPerHouse) par maison) vers une destination de la même couleur ; celles qui sont garées devant sont disponibles. Une seule route peut la desservir. Les maisons poussent en quartiers, parfois dos à dos, souvent loin de leur destination.")
                     row(.destination, "Destination", "Un bâtiment et son parking sur 2 × 2 cases. Les voitures de sa couleur viennent s'y garer quelques secondes. Une seule route y entre, par la case de l'entrée, côté parking. Une couleur très demandée reçoit d'autres destinations au fil des jours.")
                 }
                 Section("Demandes") {
